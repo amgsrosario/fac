@@ -3,7 +3,7 @@ import { apiFetch, responseError } from "../../../api";
 import { FacButton, FacInputText } from "../../fac";
 
 type Entry = { number: string; status: string; net: number; vat: number; total: number };
-type Receipt = { number: string; invoice: string; amount: number };
+type Receipt = { number: string; invoice: string; amount: number; status: string };
 type ExportResult = { aviso: string; documentos: number; totalCredit: number; reconciliacao: Entry[]; recebimentos: Receipt[]; xmlBase64: string };
 
 export default function DemoSaftView() {
@@ -40,9 +40,9 @@ export default function DemoSaftView() {
       <div className="tuuli-table-surface"><table className="tuuli-table"><thead><tr><th>Documento</th><th>Estado</th><th>Base</th><th>IVA</th><th>Total</th></tr></thead>
         <tbody>{result.reconciliacao.map(item=><tr key={item.number}><td>{item.number}</td><td>{item.status}</td><td>{money(item.net)}</td><td>{money(item.vat)}</td><td>{money(item.total)}</td></tr>)}</tbody>
       </table></div>
-      {result.recebimentos.length>0 && <><p>Recebimentos (totalizados separadamente das vendas)</p>
-        <div className="tuuli-table-surface"><table className="tuuli-table"><thead><tr><th>Recibo</th><th>Factura</th><th>Recebido</th></tr></thead>
-          <tbody>{result.recebimentos.map(item=><tr key={`${item.number}:${item.invoice}`}><td>{item.number}</td><td>{item.invoice}</td><td>{money(item.amount)}</td></tr>)}</tbody></table></div></>}
+      {result.recebimentos.length>0 && <><p>Recebimentos activos: {money(result.recebimentos.filter(item=>item.status==="EMITIDO").reduce((total,item)=>total+item.amount,0))}. Recibos anulados são apresentados sem contribuir para o total.</p>
+        <div className="tuuli-table-surface"><table className="tuuli-table"><thead><tr><th>Recibo</th><th>Estado</th><th>Factura</th><th>Valor original</th></tr></thead>
+          <tbody>{result.recebimentos.map(item=><tr key={`${item.number}:${item.invoice}`}><td>{item.number}</td><td>{item.status}</td><td>{item.invoice}</td><td>{money(item.amount)}</td></tr>)}</tbody></table></div></>}
       </div>}
   </section>;
 }
