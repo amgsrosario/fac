@@ -1,5 +1,14 @@
 # TUULI AIR — Estado Operacional
 
+## Ordem 16 — ensaio financeiro legado
+
+Na candidata sintética 18212, a FT DEMO26/11 foi liquidada em dois recibos;
+a anulação do segundo repôs o saldo e preservou o histórico. Um RC posterior
+liquidou novamente o remanescente. A Administração confirmou acesso no
+navegador; repetição integral e aceitação humana não foram declaradas. O legado
+mantém a autoridade operacional. [Evidência e limites](../planning/ordem16/FECHO.md).
+O ponto 6 da Fatia 1d continua por demonstrar após escritas no novo núcleo.
+
 Fonte canónica do estado corrente. Atualização: 2026-11-30, Europe/Lisbon. Substituir informação obsoleta quando o estado mudar; o histórico detalhado permanece no Git. Consultar também [INSTITUTIONAL_MEMORY.md](INSTITUTIONAL_MEMORY.md).
 
 ## Ordem 14 — prova parcial sobre cópia histórica
