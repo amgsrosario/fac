@@ -1,16 +1,18 @@
 # TUULI AIR — Estado Operacional
 
-Fonte canónica do estado corrente. Atualização: 2026-11-27, Europe/Lisbon. Substituir informação obsoleta quando o estado mudar; o histórico detalhado permanece no Git. Consultar também [INSTITUTIONAL_MEMORY.md](INSTITUTIONAL_MEMORY.md).
+Fonte canónica do estado corrente. Atualização: 2026-11-30, Europe/Lisbon. Substituir informação obsoleta quando o estado mudar; o histórico detalhado permanece no Git. Consultar também [INSTITUTIONAL_MEMORY.md](INSTITUTIONAL_MEMORY.md).
 
 ## C6 — Encerrado sem alteração funcional (27/11/2026)
 
 A Administração confirmou a escolha explícita de FT ou FR: FT cria valor a receber, liquidável em Recebimentos; FR confirma recebimento integral, regista-o e deixa saldo zero. Meio e condição de pagamento não comprovam recebimento. A proposta anterior de encaminhamento para FR fica retirada. A Ordem 08 observou FT DEMO26/7 pendente, FRE FR26/1 liquidada no acto e FT DEMO26/8 liquidada pelo RC DEMO26/3; a combinação FT e prazo «pronto pagamento» não foi ensaiada. [Registo, limites e evidências](../planning/c6-encerramento/REGISTO.md). As referências anteriores a C6 aberto abaixo são históricas e ficam superadas por esta decisão.
 
-## M04 — contrato SAF-T consolidado para decisão P12
+## Demo combinada e primeira instalação — 30/11/2026
 
-A [consolidação M4-12 a M4-16](../planning/m04-fiscal-evidence/SAFT_CONSOLIDATION.md) retoma a R1 revista em `7efda5c` sobre a base integrada `e0b15a7`. Reutiliza evidências e aguarda revisão independente do delta.
+A demo sintética confirmou o editor e o percurso FT até liquidação (Ordem 01, [PR 71](https://github.com/amgsrosario/fac/pull/71)), SAF-T FT/EUR com anulada (Ordem 02, [PR 72](https://github.com/amgsrosario/fac/pull/72)), FT/RC (Ordem 03, [PR 74](https://github.com/amgsrosario/fac/pull/74)) e FR integral no acto (Ordem 05, [PR 77](https://github.com/amgsrosario/fac/pull/77)). A Ordem 04 verificou o arranque e o circuito na instalação sintética da porta 18112; essa referência histórica não determina a disponibilidade actual.
 
-**Caminho crítico:** confirmar a natureza/perfil P12-01 e as operações da instalação P12-02, comprovar identidade, release e enquadramento de certificação em P12-03, fechar as fontes obrigatórias das famílias aplicáveis e, sob mandato próprio, implementar e validar o exportador. Permanecem impeditivos o exportador ainda inexistente, a falta de prova da fonte produtiva de assinatura e versão histórica da chave e a falta de comprovação dos dados/configuração fiscal do release e da instalação. Assinatura produtiva, comunicação AT, homologação e activação ficam reservadas. Podem avançar autonomamente a preparação documental de fontes, a rastreabilidade e os critérios de aceitação, dentro dos mandatos vigentes.
+A Ordem 06 aprovou o visual de SAF-T e identificou o bloqueio na combinação de documentos. A Ordem 07 generalizou a exportação demo por vínculos ([PR 79](https://github.com/amgsrosario/fac/pull/79), merge `d3b77fc`). O [PR 80](https://github.com/amgsrosario/fac/pull/80), merge `d2ab224`, reuniu ambas: a Administração confirmou na porta 18162 a apresentação e o período misto. Artefactos ensaiados do commit `2031a2b`, árvore igual à do merge. O XML de 01–27/11/2026 passou XSD e foi reconciliado: 9 documentos, 13 recibos, 14 imputações e 553,50 € recebidos. Este registo não afirma que a porta esteja actualmente activa.
+
+A Administração confirmou facturação própria e F como perfil de referência sujeito à conformidade legal; FT/EUR é o primeiro incremento. A demonstração inclui agora FT, FR integral e RC sintéticos, mas não comprova o perímetro da instalação comercial. O primeiro impedimento é identificar e comprovar o destino, release e lista efectiva das operações, para confrontar a cobertura; identidade, assinatura histórica, séries e certificação carecem das provas descritas em [primeira instalação](../planning/ordem10/PRIMEIRA_INSTALACAO.md). O exportador **existe para demonstração**: as referências históricas seguintes a ausência de exportador ou FR inactiva referem-se ao estado dos respectivos trabalhos e não descrevem a demo actual. Não há autorização de activação produtiva.
 
 ## FR/EUR — correcção da quitação integrada e inactiva
 
