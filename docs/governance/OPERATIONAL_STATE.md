@@ -2,6 +2,10 @@
 
 Fonte canónica do estado corrente. Atualização: 2026-11-30, Europe/Lisbon. Substituir informação obsoleta quando o estado mudar; o histórico detalhado permanece no Git. Consultar também [INSTITUTIONAL_MEMORY.md](INSTITUTIONAL_MEMORY.md).
 
+## Ordem 14 — prova parcial sobre cópia histórica
+
+A cópia Ubuntu de 11/09/2026 foi restaurada num cluster isolado, migrada de Flyway V11 para V39 e consultada com FT/PDF/RC; os campos financeiros comparados reconciliaram e a revisão independente foi favorável ao ensaio limitado. **A base actual da demo Ubuntu não foi comprovada:** o EliteDesk está inacessível por SSH. [Proveniência, resultados, limites e retoma](../planning/ordem14/PROVA_PARCIAL.md). A prova é parcial para o ponto 2 da Fatia 1d; o retorno ao legado após novas escritas, ponto 6, continua por demonstrar.
+
 ## Ordem 13 — validação técnica integrada aceite em demonstração
 
 A Administração aprovou a validação técnica do commit `db1d25244c9da6a1ec0154f2a9c8be824ff8531d` no âmbito sintético. A instalação **18182** permite experimentar os circuitos; a **18192** foi usada para consultar a base restaurada com assinatura desactivada, mas a interface continua a disponibilizar anulação. Foram demonstrados FT/PDF/RC, FR, SAF-T e concorrência. A revisão independente levantou a reserva específica sobre o arranque após restauro. [Identidade, evidências e limites](../planning/ordem13/FECHO.md).
