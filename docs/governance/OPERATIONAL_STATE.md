@@ -2,6 +2,12 @@
 
 Fonte canónica do estado corrente. Atualização: 2026-11-30, Europe/Lisbon. Substituir informação obsoleta quando o estado mudar; o histórico detalhado permanece no Git. Consultar também [INSTITUTIONAL_MEMORY.md](INSTITUTIONAL_MEMORY.md).
 
+## Ordem 13 — validação técnica integrada aceite em demonstração
+
+A Administração aprovou a validação técnica do commit `db1d25244c9da6a1ec0154f2a9c8be824ff8531d` no âmbito sintético. A instalação **18182** permite experimentar os circuitos; a **18192** foi usada para consultar a base restaurada com assinatura desactivada, mas a interface continua a disponibilizar anulação. Foram demonstrados FT/PDF/RC, FR, SAF-T e concorrência. A revisão independente levantou a reserva específica sobre o arranque após restauro. [Identidade, evidências e limites](../planning/ordem13/FECHO.md).
+
+A recuperação é **evidência parcial dos pontos 2 e 6 da Fatia 1d**: a actualização da demo Ubuntu com a base histórica e o retorno ao legado após novas escritas continuam por demonstrar. A aprovação limita-se à demonstração; instalação comercial, assinatura produtiva, certificação e activação mantêm decisões próprias.
+
 ## C6 — Encerrado sem alteração funcional (27/11/2026)
 
 A Administração confirmou a escolha explícita de FT ou FR: FT cria valor a receber, liquidável em Recebimentos; FR confirma recebimento integral, regista-o e deixa saldo zero. Meio e condição de pagamento não comprovam recebimento. A proposta anterior de encaminhamento para FR fica retirada. A Ordem 08 observou FT DEMO26/7 pendente, FRE FR26/1 liquidada no acto e FT DEMO26/8 liquidada pelo RC DEMO26/3; a combinação FT e prazo «pronto pagamento» não foi ensaiada. [Registo, limites e evidências](../planning/c6-encerramento/REGISTO.md). As referências anteriores a C6 aberto abaixo são históricas e ficam superadas por esta decisão.

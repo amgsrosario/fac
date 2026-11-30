@@ -1,0 +1,34 @@
+{
+  "same": [
+    {
+      "id": 13,
+      "status": 409,
+      "numero": null,
+      "estado": null,
+      "error": "Documento comercial já foi emitido ou está num estado incompatível"
+    },
+    {
+      "id": 13,
+      "status": 200,
+      "numero": "FT DEMO26/7",
+      "estado": "EMITIDO",
+      "error": null
+    }
+  ],
+  "distinct": [
+    {
+      "id": 14,
+      "status": 200,
+      "numero": "FT DEMO26/8",
+      "estado": "EMITIDO",
+      "error": null
+    },
+    {
+      "id": 15,
+      "status": 200,
+      "numero": "FT DEMO26/9",
+      "estado": "EMITIDO",
+      "error": null
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+DOCUMENTOS [{'numero': 'FT DEMO26/7', 'base': Decimal('100.000000'), 'iva': Decimal('23.000000'), 'total': Decimal('123.000000')}, {'numero': 'FT DEMO26/8', 'base': Decimal('100.000000'), 'iva': Decimal('23.000000'), 'total': Decimal('123.000000')}, {'numero': 'FT DEMO26/9', 'base': Decimal('100.000000'), 'iva': Decimal('23.000000'), 'total': Decimal('123.000000')}, {'numero': 'FT DEMO26/10', 'base': Decimal('100.000000'), 'iva': Decimal('23.000000'), 'total': Decimal('123.000000')}, {'numero': 'FRE FR26/1', 'base': Decimal('100.000000'), 'iva': Decimal('23.000000'), 'total': Decimal('123.000000')}]
+RECEBIMENTOS [{'recibo': 'RC DEMO26/3', 'factura': 'FT DEMO26/10', 'valor': Decimal('123.000000')}]
+TOTAIS 500.000000 115.000000 615.000000 123.000000
+PASS: documentos e recebimentos reconciliados individualmente
