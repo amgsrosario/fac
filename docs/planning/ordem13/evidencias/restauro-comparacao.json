@@ -1,0 +1,13 @@
+{
+  "source_cluster": "7713929963589115942",
+  "restored_cluster": "7713938508013379622",
+  "counts": {
+    "documentos": 11,
+    "pendentes": 10,
+    "recibos": 3,
+    "vinculos": 3,
+    "fr": 1,
+    "posicoes": 11
+  },
+  "identical": true
+}
