@@ -1,5 +1,12 @@
 # TUULI AIR — Memória Institucional
 
+## Ordem 16 — continuidade financeira no legado
+
+Ensaio sintético de recebimento parcial, liquidação final e anulação demonstrado
+na candidata 18212; acesso da Administração confirmado. O legado mantém a
+autoridade operacional. A prova de retorno após escritas no novo núcleo,
+ponto 6 da Fatia 1d, continua pendente. [Fecho e evidências](../planning/ordem16/FECHO.md).
+
 Fonte canónica das decisões duradouras do projeto. O estado corrente encontra-se em [OPERATIONAL_STATE.md](OPERATIONAL_STATE.md); o histórico detalhado permanece no Git. Decisões novas exigem fundamento e autorização dentro do âmbito aplicável.
 
 ## C6 — regra de FT e FR (27/11/2026)
