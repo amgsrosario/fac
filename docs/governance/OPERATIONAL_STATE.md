@@ -1328,3 +1328,11 @@ O [acto inicial integral](sources/2026-11-06_M4-04_autorizacao-administrativa-in
 **Prova técnica parcial confirmada:** M404-01, um teste aprovado em b9ce8ea2b4d3abf91595dd679ac2a53286e1942e, MockMvc/PostgreSQL descartável e assinatura sintética. Interno GFT/fiscal FT, FT/1, 2/1/1,false/EUR; número GFT M404A/1 e ATCUD/H SYNM404A-1 concordantes em configuração, snapshots, leitura, QR/PDF. **Questão fiscal do espaço após ATCUD: ABERTA E RESERVADA.** A análise documental foi aprovada; não ficou autorizado remover/manter o espaço por decisão do executor, alterar aplicação/testes ou homologar QR/PDF.
 
 [Dossier e handoff corrente](../planning/m4-04-ft-identity/DELIVERY.md) preparado para decisão administrativa de publicação, com sete commits locais incluindo o fecho actual; o commit final acrescenta só documentação após a revisão. Sem nova revisão independente presumida desse fecho. Reservados não-EUR, isenções, não sujeição, retenção, liquidação imediata, recibos, FR/SAF-T, assinatura real, emissão positiva pelo JAR e impressão física; sem activação FinancialCore ou alteração de autoridade operacional. Bruto/IVA/total no diálogo continua melhoria pré-produtiva pendente. **Zero testes/SQL/Docker nesta retoma; sem push, PR, merge ou activação.**
+## Ordem 15 — retorno ao legado: diagnóstico aceite
+
+O ponto 6 da Fatia 1d continua por demonstrar: o ensaio foi interrompido na
+etapa 1, sem passagem, novas liquidações ou retorno, por falta de percurso
+suportado de transferência de autoridade e reconciliação de novas escritas no
+legado. O Executivo aceitou o diagnóstico; o legado permanece autoridade
+operacional. A necessidade de transição aguarda decisão própria. Sem alterações
+ao núcleo ou às instalações. [Evidência](../planning/ordem15/DIAGNOSTICO.md).
