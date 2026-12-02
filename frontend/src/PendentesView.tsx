@@ -9,6 +9,7 @@ import { money as formatMoney } from "./ui/tuuli/format";
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type PendingSummaryValue = { moedaId: string; quantidade: number; quantidadeAbertos: number; valorDocumento: number; valorPendente: number };
 type CurrentAccountPage = Page<Pendente> & { number: number; size: number; totais: PendingSummaryValue[] };
+type ClientAccount = { clienteId: number; clienteNome: string; totais: { moedaId: string; valorPendente: number }[]; alertas: string[]; documentos: { pendenteId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; estado: string; moedaId: string; valorDocumento: number; valorPendente: number; movimentos: { documentoFinanceiroId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; dataEmissao: string; anulado: boolean; valorALiquidar: number; descontoValor: number; valorLiquido: number; novoValorPendente: number }[] }[] };
 type Pendente = {
   id: number;
   documentoComercialId: number;
@@ -124,6 +125,10 @@ export default function PendentesView() {
   const receiptSubmittingRef = useRef(false);
   const receiptPendentesRequestRef = useRef(0);
   const [listPendentes, setListPendentes] = useState<Pendente[]>([]);
+  const [accountClientId, setAccountClientId] = useState<number | null>(null);
+  const [account, setAccount] = useState<ClientAccount | null>(null);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const accountRequestRef = useRef(0);
   const [listPendentesTotalElements, setListPendentesTotalElements] = useState(0);
   const [listPendentesTotalPages, setListPendentesTotalPages] = useState(0);
   const [listPendentesTotals, setListPendentesTotals] = useState<PendingSummaryValue[]>([]);
@@ -189,6 +194,10 @@ export default function PendentesView() {
   }, [pendentesPage, pendentesPageSize, dueFilter, excludeSettled, search]);
 
   useEffect(() => {
+    if (accountClientId !== null && !receiptOpen && !selectedFinanceiroId) void loadClientAccount(accountClientId);
+  }, [accountClientId, receiptOpen, selectedFinanceiroId]);
+
+  useEffect(() => {
     if (!receiptOpen) return;
     setClientFocusRequest((current) => current + 1);
   }, [receiptOpen]);
@@ -245,6 +254,18 @@ export default function PendentesView() {
       setListPendentesError(error instanceof Error ? error.message : "Não foi possível carregar a conta corrente.");
     } finally {
       if (requestId === listPendentesRequestRef.current) setListPendentesLoading(false);
+    }
+  }
+
+  async function loadClientAccount(clienteId: number) {
+    const requestId = ++accountRequestRef.current;
+    setAccount(null);
+    setAccountError(null);
+    try {
+      const result = await fetchJson<ClientAccount>(`/api/pendentes/conta-corrente/clientes/${clienteId}/diagnostico`);
+      if (requestId === accountRequestRef.current) setAccount(result);
+    } catch (error) {
+      if (requestId === accountRequestRef.current) setAccountError(error instanceof Error ? error.message : "Não foi possível carregar a conta do cliente.");
     }
   }
 
@@ -794,10 +815,24 @@ export default function PendentesView() {
         </div>
         {listPendentesError && <p className="fac-message" role="alert">{listPendentesError} <button className="fac-table-link" onClick={() => void loadContaCorrente()} type="button">Tentar novamente</button></p>}
         <ColumnSelector columns={pendenteColumns.columns} open={pendenteColumnsOpen} onMove={pendenteColumns.moveColumn} onReset={pendenteColumns.resetColumns} onToggle={pendenteColumns.toggleColumn}/>
-        <div aria-busy={listPendentesLoading} className="tuuli-table-surface tuuli-receipts-table-surface"><table className="tuuli-table"><thead><tr>{pendenteColumns.visibleColumns.map((column) => <th className={pendingColumnClass(column.key)} key={column.key}>{column.label}</th>)}</tr></thead><tbody>{listPendentes.map((item) => <tr key={item.id}>{pendenteColumns.visibleColumns.map((column) => <td className={pendingColumnClass(column.key)} key={column.key}>{pendenteColumnValue(item, column.key)}</td>)}</tr>)}{!listPendentesLoading && listPendentes.length === 0 && <tr><td colSpan={pendenteColumns.visibleColumns.length}>Sem pendentes para mostrar.</td></tr>}</tbody></table></div>
+        <div aria-busy={listPendentesLoading} className="tuuli-table-surface tuuli-receipts-table-surface"><table className="tuuli-table"><thead><tr>{pendenteColumns.visibleColumns.map((column) => <th className={pendingColumnClass(column.key)} key={column.key}>{column.label}</th>)}<th>Conta do cliente</th></tr></thead><tbody>{listPendentes.map((item) => <tr key={item.id}>{pendenteColumns.visibleColumns.map((column) => <td className={pendingColumnClass(column.key)} key={column.key}>{pendenteColumnValue(item, column.key)}</td>)}<td><button className="fac-table-link" onClick={() => setAccountClientId(item.clienteId)} type="button">Ver cliente {item.clienteId}</button></td></tr>)}{!listPendentesLoading && listPendentes.length === 0 && <tr><td colSpan={pendenteColumns.visibleColumns.length + 1}>Sem pendentes para mostrar.</td></tr>}</tbody></table></div>
         {listPendentesTotalElements > 0 && <div className="tuuli-receipts-summary"><PendingSummary label="Subtotal da página" values={subtotalPendentes}/><PendingSummary label="Total filtrado" values={listPendentesTotals.map((item) => [item.moedaId, { count: item.quantidade, original: item.valorDocumento, pending: item.valorPendente }] as [string, { count: number; original: number; pending: number }])}/></div>}
         {listPendentesTotalPages > 1 && <div className="tuuli-pagination"><span>{listPendentesTotalElements} {listPendentesTotalElements === 1 ? "registo" : "registos"}</span><Paginator first={pendentesPage * pendentesPageSize} onPageChange={(event) => { setPendentesPage(event.rows === pendentesPageSize ? event.page : 0); setPendentesPageSize(event.rows); }} rows={pendentesPageSize} rowsPerPageOptions={[20, 50]} totalRecords={listPendentesTotalElements}/></div>}
       </section>
+      {accountClientId !== null && <section className="tuuli-receipts-section" aria-label="Conta do cliente">
+        <h2>Facturas a receber do cliente {account?.clienteNome ?? accountClientId}</h2>
+        {accountError && <p role="alert">{accountError} <button type="button" onClick={() => void loadClientAccount(accountClientId)}>Tentar novamente</button></p>}
+        {!account && !accountError && <p role="status">A carregar conta do cliente...</p>}
+        {account && <>
+          {account.totais.map(total => <p key={total.moedaId}>Total em dívida: <strong>{formatMoney(total.valorPendente)} {total.moedaId}</strong></p>)}
+          {account.alertas.map((alerta, index) => <p role="alert" key={index}>{alerta}</p>)}
+          {account.documentos.map(documento => <div key={documento.pendenteId}>
+            <h3>{documento.tipoDocumentoId} {documento.serie}/{documento.numeroDocumento} — {documento.estado}</h3>
+            <p>Original: {formatMoney(documento.valorDocumento)} {documento.moedaId} · Pendente: {formatMoney(documento.valorPendente)} {documento.moedaId}</p>
+            {documento.movimentos.length === 0 ? <p>Sem recebimentos imputados.</p> : <ul>{documento.movimentos.map((movimento, index) => <li key={`${movimento.documentoFinanceiroId}-${index}`}><button className="fac-table-link" type="button" onClick={() => void openFinancialDetail({id: movimento.documentoFinanceiroId})}>{movimento.tipoDocumentoId} {movimento.serie}/{movimento.numeroDocumento}</button> — {datePt(movimento.dataEmissao)} — {movimento.anulado ? "Anulado" : "Activo"} — Imputado à dívida: {formatMoney(movimento.valorALiquidar)} {documento.moedaId} — Recebido: {formatMoney(movimento.valorLiquido)} {documento.moedaId} — Desconto: {formatMoney(movimento.descontoValor)} {documento.moedaId}</li>)}</ul>}
+          </div>)}
+        </>}
+      </section>}
     </div>}
 
     {!receiptOpen && selectedFinanceiroId && <section className="tuuli-v2-page tuuli-receipt-detail">

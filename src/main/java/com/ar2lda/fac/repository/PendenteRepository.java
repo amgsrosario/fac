@@ -49,6 +49,8 @@ public interface PendenteRepository extends JpaRepository<Pendente, Long> {
               and (:searchEmpty = true
                 or lower(concat(t.id, concat(' ', concat(p.serieDocumento, concat('/', str(p.numeroDocumento)))))) like concat('%', :search, '%')
                 or str(c.id) like concat('%', :search, '%')
+                or lower(c.nome) like concat('%', :search, '%')
+                or lower(c.nif) like concat('%', :search, '%')
                 or str(p.id) like concat('%', :search, '%')
                 or (:searchLiquidado = true and p.valorPendente <= 0)
                 or (:searchVencido = true and p.valorPendente > 0 and p.dataVencimento < :hoje)
@@ -67,6 +69,8 @@ public interface PendenteRepository extends JpaRepository<Pendente, Long> {
               and (:searchEmpty = true
                 or lower(concat(t.id, concat(' ', concat(p.serieDocumento, concat('/', str(p.numeroDocumento)))))) like concat('%', :search, '%')
                 or str(c.id) like concat('%', :search, '%')
+                or lower(c.nome) like concat('%', :search, '%')
+                or lower(c.nif) like concat('%', :search, '%')
                 or str(p.id) like concat('%', :search, '%')
                 or (:searchLiquidado = true and p.valorPendente <= 0)
                 or (:searchVencido = true and p.valorPendente > 0 and p.dataVencimento < :hoje)
@@ -103,6 +107,8 @@ public interface PendenteRepository extends JpaRepository<Pendente, Long> {
               and (:searchEmpty = true
                 or lower(concat(t.id, concat(' ', concat(p.serieDocumento, concat('/', str(p.numeroDocumento)))))) like concat('%', :search, '%')
                 or str(c.id) like concat('%', :search, '%')
+                or lower(c.nome) like concat('%', :search, '%')
+                or lower(c.nif) like concat('%', :search, '%')
                 or str(p.id) like concat('%', :search, '%')
                 or (:searchLiquidado = true and p.valorPendente <= 0)
                 or (:searchVencido = true and p.valorPendente > 0 and p.dataVencimento < :hoje)
