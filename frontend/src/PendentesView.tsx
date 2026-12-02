@@ -158,7 +158,7 @@ export default function PendentesView() {
   const [financeirosPage, setFinanceirosPage] = useState(0);
   const [financeirosPageSize, setFinanceirosPageSize] = useState(20);
   const [dueFilter, setDueFilter] = useState<"all" | "overdue" | "not-overdue">("all");
-  const [excludeSettled, setExcludeSettled] = useState(false);
+  const [excludeSettled, setExcludeSettled] = useState(true);
   const [pendentesPage, setPendentesPage] = useState(0);
   const [pendentesPageSize, setPendentesPageSize] = useState(20);
   const [exportingPendentes, setExportingPendentes] = useState<"pdf" | "xlsx" | null>(null);
