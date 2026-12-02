@@ -25,3 +25,9 @@ Base: `c8ce94557ba1d3d7b7aedb63cd7b5f68049c41fe` (`feature/visual-redesign`, ap�
 4. Executar na candidata isolada os dois percursos solicitados, demonstrar ausência de recebimento indevido, descarregar o XML pela interface, validar esse ficheiro pelo XSD e reconciliar os valores; aplicar regressões de FT/RC, FR e SAF-T, e revisão independente do commit final.
 
 Ambiente preparado, sem emissão de NC: PostgreSQL `7714740883451478054`, `fac_demo`, contentor `ar2-ordem19-db`, volume `ar2-ordem19-data`; dados sintéticos copiados consistentemente da demo anterior. A Administração autorizou assinatura exclusivamente sintética neste destino. O commit demo `edeeb6d` apenas acrescenta este cluster à guarda; não representa implementação de NC. Os restantes ambientes são preservados. O ponto 6 da Fatia 1d continua em aberto.
+
+## Continuação — 02/12/2026
+
+O Executivo determinou que a prova inclua uma factura já recebida, crédito disponível aplicado expressamente a outro pendente e ausência de recebimento fictício. A FAQ 2793 da AT distingue recibos por importâncias recebidas dos movimentos de conta corrente já evidenciados por facturas e rectificativos: https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/pages/faqs-00082.aspx. A aplicação concreta e o enquadramento fiscal continuam por demonstrar; esta referência não substitui a validação do circuito.
+
+A revisão independente das invariantes exige, além da prova por ecrã: bloqueio transaccional e idempotência entre compensações concorrentes e entre compensação e recibo; identidade de cliente e moeda; limites acumulados por factura, linha, base e imposto histórico; preservação de dependências em anulações; referência e data da factura em exportações entre períodos; e recusa de exportação se faltar prova original de assinatura. O cálculo puro em `NotaCreditoAllocation` não implementa estas garantias, nem persiste ou emite documentos.
