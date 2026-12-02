@@ -62,7 +62,7 @@ public class SaftFtExport {
     }
 
     public record Reconciliation(String number, String status, BigDecimal net, BigDecimal vat, BigDecimal total) {}
-    public record ReceiptReconciliation(String number, String invoice, BigDecimal amount) {}
+    public record ReceiptReconciliation(String number, String invoice, BigDecimal amount, String status) {}
     public record Result(byte[] xml, int count, BigDecimal totalCredit, List<Reconciliation> reconciliation,
                          List<ReceiptReconciliation> receipts) {
         public Result { xml = xml.clone(); reconciliation = List.copyOf(reconciliation); receipts = List.copyOf(receipts); }
@@ -244,9 +244,11 @@ public class SaftFtExport {
         same(decimal(receipt,"valor_pagamento_bruto"),amount,number+": total bruto divergente");
         var payment=node(payments,"Payment"); value(payment,"PaymentRefNo",number); value(payment,"ATCUD",required(receipt,"atcud"));
         value(payment,"TransactionDate",receipt.get("data_emissao")); value(payment,"PaymentType","RG");
-        var status=node(payment,"DocumentStatus"); value(status,"PaymentStatus","N");
-        value(status,"PaymentStatusDate",timestamp(receipt,"momento_emissao",installation,"PaymentStatusDate",number));
-        value(status,"SourceID",required(receipt,"id_emissor")); value(status,"SourcePayment","P");
+        boolean voided="ANULADO".equals(entry.status());
+        var audit=voided ? cancellation(receiptId,number,receipt) : null;
+        var status=node(payment,"DocumentStatus"); value(status,"PaymentStatus",voided ? "A" : "N");
+        value(status,"PaymentStatusDate",timestamp(voided ? audit : receipt,voided ? "data_hora" : "momento_emissao",installation,"PaymentStatusDate",number));
+        value(status,"SourceID",required(voided ? audit : receipt,voided ? "utilizador_id" : "id_emissor")); value(status,"SourcePayment","P");
         value(payment,"SourceID",required(receipt,"id_emissor"));
         value(payment,"SystemEntryDate",timestamp(receipt,"momento_emissao",installation,"SystemEntryDate",number));
         value(payment,"CustomerID",required(receipt,"id_cliente"));
@@ -285,35 +287,69 @@ public class SaftFtExport {
             if (verifiedHistories.add(invoiceId)) verifyReceiptHistory(invoiceId,invoiceNumber,decimal(invoice,"valor_total"),installation.end(),evidence);
             var paymentLine=node(payment,"Line"); value(paymentLine,"LineNumber",++lineNumber);
             var origin=node(paymentLine,"SourceDocumentID"); value(origin,"OriginatingON",invoiceNumber); value(origin,"InvoiceDate",invoice.get("data_emissao"));
-            value(paymentLine,"CreditAmount",paid); allocated=allocated.add(paid); result.add(new ReceiptReconciliation(number,invoiceNumber,paid));
+            value(paymentLine,"CreditAmount",paid); allocated=allocated.add(paid); result.add(new ReceiptReconciliation(number,invoiceNumber,paid,entry.status()));
         }
         same(allocated,amount,number+": total das imputações divergente");
         var totals=node(payment,"DocumentTotals"); value(totals,"TaxPayable",BigDecimal.ZERO);
         value(totals,"NetTotal",amount); value(totals,"GrossTotal",amount);
-        credit=credit.add(amount);
+        if (!voided) credit=credit.add(amount);
         }
         paymentCredit.setTextContent(credit.toPlainString()); return result;
     }
 
     private void verifyReceiptHistory(long invoiceId,String invoiceNumber,BigDecimal total,LocalDate end,Evidence evidence) {
         var history=db.queryForList("""
-                select l.*,d.id as receipt_id,d.anulado from linha_documento_financeiro l
+                select l.*,d.id as receipt_id,d.anulado,d.momento_emissao,d.id_tipo_documento as receipt_type,d.serie as receipt_serie,d.numero_documento as receipt_number from linha_documento_financeiro l
                 join documento_financeiro d on d.id=l.id_documento_financeiro
                 join pendente p on p.id=l.id_pendente where p.id_documento_comercial=? and d.data_emissao<=?
                 order by d.id,l.numero_linha,l.id
                 """,invoiceId,end);
         check(!history.isEmpty(),invoiceNumber+": histórico de recebimentos em falta");
-        BigDecimal previous=total;
+        record Change(Timestamp at, boolean reversal, Map<String,Object> row) {}
+        List<Change> events=new ArrayList<>();
         for (var row:history) {
             long receipt=id(row,"receipt_id");
-            check(Boolean.FALSE.equals(row.get("anulado")) && evidence.verifiesReceipt(receipt),
+            check(evidence.verifiesReceipt(receipt),
                     invoiceNumber+": histórico inválido ou sem prova do recibo "+receipt);
+            check(row.get("momento_emissao") instanceof Timestamp,invoiceNumber+": data de emissão em falta no recibo "+receipt);
+            events.add(new Change((Timestamp)row.get("momento_emissao"),false,row));
+            if (Boolean.TRUE.equals(row.get("anulado"))) {
+                String number=required(row,"receipt_type")+" "+required(row,"receipt_serie")+"/"+required(row,"receipt_number");
+                var audit=cancellation(receipt,number,row);
+                events.add(new Change((Timestamp)audit.get("data_hora"),true,row));
+            } else check(Boolean.FALSE.equals(row.get("anulado")),invoiceNumber+": estado do recibo em falta");
+        }
+        events.sort(Comparator.comparing(Change::at));
+        BigDecimal previous=total; Timestamp last=null;
+        for (var event:events) {
+            check(last==null || event.at().after(last),invoiceNumber+": ordem temporal de movimentos ambígua");
+            last=event.at(); var row=event.row(); long receipt=id(row,"receipt_id");
             BigDecimal paid=decimal(row,"valor_pagamento_bruto"),before=decimal(row,"valor_pendente_antes"),after=decimal(row,"novo_valor_pendente");
             check(paid.signum()>0 && before.compareTo(paid)>=0 && after.signum()>=0,invoiceNumber+": imputação histórica inválida no recibo "+receipt);
-            same(before,previous,invoiceNumber+": sequência de saldos divergente no recibo "+receipt);
             same(before.subtract(paid),after,invoiceNumber+": saldo histórico divergente no recibo "+receipt);
-            previous=after;
+            if (event.reversal()) {
+                same(after,previous,invoiceNumber+": saldo anterior ao estorno divergente no recibo "+receipt);
+                previous=before;
+            } else {
+                same(before,previous,invoiceNumber+": sequência de saldos divergente no recibo "+receipt);
+                previous=after;
+            }
         }
+    }
+
+    private Map<String,Object> cancellation(long id,String number,Map<String,Object> receipt) {
+        var events=db.queryForList("""
+                select data_hora,utilizador_id,referencia from auditoria_evento
+                where entidade_tipo='DOCUMENTO_FINANCEIRO' and entidade_id=?
+                  and tipo_evento='DOCUMENTO_ANULADO' and resultado='SUCESSO'
+                """,String.valueOf(id));
+        check(events.size()==1,number+": prova da anulação ausente ou ambígua");
+        var event=events.get(0);
+        check(number.equals(event.get("referencia")),number+": referência da auditoria divergente");
+        required(event,"utilizador_id");
+        check(event.get("data_hora") instanceof Timestamp && receipt.get("momento_emissao") instanceof Timestamp
+                && !((Timestamp)event.get("data_hora")).before((Timestamp)receipt.get("momento_emissao")),number+": data de anulação inválida");
+        return event;
     }
 
     void addImmediatePayment(Element totals, Map<String,Object> invoice) {
@@ -354,7 +390,7 @@ public class SaftFtExport {
         return "commercial".equals(item.family()) && ("FT".equals(item.type()) || "FR".equals(item.type())) && "EUR".equals(item.currency())
                 && item.type().equals(installation.enabledTypes().get(item.code())) && Set.of("EMITIDO","ANULADO").contains(item.status())
                 || evidence.supportsFullReceipts() && "financial".equals(item.family()) && "RC".equals(item.code())
-                && "EUR".equals(item.currency()) && "EMITIDO".equals(item.status());
+                && "EUR".equals(item.currency()) && Set.of("EMITIDO","ANULADO").contains(item.status());
     }
 
     private List<Item> inventory(LocalDate start, LocalDate end) {
