@@ -4,7 +4,7 @@ import { FacButton, FacInputText } from "../../fac";
 
 type Entry = { number: string; status: string; net: number; vat: number; total: number };
 type Receipt = { number: string; invoice: string; amount: number; status: string };
-type ExportResult = { aviso: string; documentos: number; totalCredit: number; reconciliacao: Entry[]; recebimentos: Receipt[]; xmlBase64: string };
+type ExportResult = { aviso: string; documentos: number; totalDebit: number; totalCredit: number; reconciliacao: Entry[]; recebimentos: Receipt[]; xmlBase64: string };
 
 export default function DemoSaftView() {
   const [inicio,setInicio]=useState("");
@@ -35,8 +35,8 @@ export default function DemoSaftView() {
     </div>
     <FacButton type="button" variant="primary" disabled={busy || !inicio || !fim || inicio>fim} onClick={generate} label={busy ? "A verificar…" : "Gerar e descarregar XML"} />
     {error && <p className="fac-message" role="alert">Exportação bloqueada: {error}</p>}
-    {result && <div><p role="status">{result.aviso} · {result.documentos} documentos · TotalCredit {money(result.totalCredit)}</p>
-      <p>Os documentos anulados são apresentados, mas não entram no TotalCredit.</p>
+    {result && <div><p role="status">{result.aviso} · {result.documentos} documentos · TotalDebit {money(result.totalDebit)} · TotalCredit {money(result.totalCredit)}</p>
+      <p>Os documentos anulados são apresentados, mas não entram nos totais.</p>
       <div className="tuuli-table-surface"><table className="tuuli-table"><thead><tr><th>Documento</th><th>Estado</th><th>Base</th><th>IVA</th><th>Total</th></tr></thead>
         <tbody>{result.reconciliacao.map(item=><tr key={item.number}><td>{item.number}</td><td>{item.status}</td><td>{money(item.net)}</td><td>{money(item.vat)}</td><td>{money(item.total)}</td></tr>)}</tbody>
       </table></div>

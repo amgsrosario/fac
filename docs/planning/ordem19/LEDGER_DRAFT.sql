@@ -194,6 +194,31 @@ CREATE TABLE nc_compensacao (
     criado_em timestamptz NOT NULL DEFAULT current_timestamp
 );
 
+-- Resultado terminal de uma recusa de domínio, serializada pelo mesmo UUID da compensação.
+CREATE TABLE nc_compensacao_recusa (
+    id uuid PRIMARY KEY,
+    documento_nc_id bigint NOT NULL,
+    pendente_id bigint NOT NULL,
+    valor numeric NOT NULL,
+    utilizador_codigo varchar(20) NOT NULL,
+    motivo text NOT NULL,
+    criado_em timestamptz NOT NULL DEFAULT current_timestamp
+);
+
+CREATE FUNCTION nc_compensacao_resultado_unico() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('NC_COMPENSACAO:' || NEW.id::text,0));
+    IF TG_TABLE_NAME = 'nc_compensacao' AND EXISTS (SELECT 1 FROM nc_compensacao_recusa WHERE id=NEW.id)
+       OR TG_TABLE_NAME = 'nc_compensacao_recusa' AND EXISTS (SELECT 1 FROM nc_compensacao WHERE id=NEW.id) THEN
+        RAISE EXCEPTION 'Já existe resultado terminal para este pedido';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER nc_compensacao_resultado_unico BEFORE INSERT ON nc_compensacao
+    FOR EACH ROW EXECUTE FUNCTION nc_compensacao_resultado_unico();
+CREATE TRIGGER nc_compensacao_recusa_resultado_unico BEFORE INSERT ON nc_compensacao_recusa
+    FOR EACH ROW EXECUTE FUNCTION nc_compensacao_resultado_unico();
+
 CREATE FUNCTION nc_compensacao_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE pend record; credito record; utilizado numeric;
 BEGIN
@@ -301,6 +326,8 @@ CREATE TRIGGER nc_credito_imutavel BEFORE UPDATE OR DELETE ON nc_credito
 CREATE TRIGGER nc_aplicacao_origem_imutavel BEFORE UPDATE OR DELETE ON nc_aplicacao_origem
     FOR EACH ROW EXECUTE FUNCTION nc_registo_imutavel();
 CREATE TRIGGER nc_compensacao_imutavel BEFORE UPDATE OR DELETE ON nc_compensacao
+    FOR EACH ROW EXECUTE FUNCTION nc_registo_imutavel();
+CREATE TRIGGER nc_compensacao_recusa_imutavel BEFORE UPDATE OR DELETE ON nc_compensacao_recusa
     FOR EACH ROW EXECUTE FUNCTION nc_registo_imutavel();
 CREATE TRIGGER nc_rectificacao_imutavel BEFORE UPDATE OR DELETE ON nc_rectificacao_linha
     FOR EACH ROW EXECUTE FUNCTION nc_registo_imutavel();

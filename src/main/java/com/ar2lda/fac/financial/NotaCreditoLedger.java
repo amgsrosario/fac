@@ -80,7 +80,7 @@ public class NotaCreditoLedger {
     }
 
     /** Operação expressa sem criação de documento financeiro ou movimento de caixa. */
-    @Transactional
+    @Transactional(noRollbackFor = BadRequestException.class)
     public BigDecimal compensar(UUID pedido, long notaId, long pendenteId, BigDecimal montante, String utilizador) {
         require(pedido != null && utilizador != null && !utilizador.isBlank(), "Pedido e utilizador obrigatórios");
         BigDecimal valor = euros(montante);
@@ -117,7 +117,9 @@ public class NotaCreditoLedger {
                 select coalesce((select sum(valor) from nc_compensacao where documento_nc_id=?),0)
                      + coalesce((select sum(valor) from nc_aplicacao_origem where documento_nc_id=?),0)
                 """, BigDecimal.class, notaId, notaId);
-        var resultado = NotaCreditoAllocation.compensar(credito.valor().subtract(utilizado), pendente.valor(), valor);
+        NotaCreditoAllocation.Compensacao resultado;
+        try { resultado = NotaCreditoAllocation.compensar(credito.valor().subtract(utilizado), pendente.valor(), valor); }
+        catch (IllegalArgumentException erro) { throw new BadRequestException(erro.getMessage()); }
         db.update("insert into nc_compensacao(id,documento_nc_id,pendente_id,valor,utilizador_codigo) values (?,?,?,?,?)",
                 pedido, notaId, pendenteId, valor, utilizador);
         return resultado.aplicado();

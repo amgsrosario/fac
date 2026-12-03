@@ -213,6 +213,7 @@ public class DocumentoComercialService {
                 where b.documento_nc_id=? and n.tipo_linha='COMERCIAL' and o.tipo_linha='COMERCIAL' order by b.linha_nc_id
                 """,
                 (rs,n)->new DocumentoComercialImpressaoDto.ReferenciaLinha(rs.getLong(1),rs.getLong(2),rs.getInt(3)),nota.getId());
+        if (nota.getEstado()==EstadoDocumentoComercial.RASCUNHO && referencias.isEmpty()) return null;
         var comerciais=linhas.stream().filter(l->l.tipoLinha()==com.ar2lda.fac.model.TipoLinhaDocumento.COMERCIAL)
                 .map(LinhaDocumentoComercialDto::id).collect(java.util.stream.Collectors.toSet());
         if (comerciais.isEmpty() || referencias.size()!=comerciais.size()
@@ -242,6 +243,7 @@ public class DocumentoComercialService {
                 """, (rs,n) -> new Object[]{rs.getLong(1),rs.getString(2),rs.getObject(3,LocalDate.class),rs.getString(4),
                      rs.getString(5),rs.getString(6),rs.getBoolean(7),rs.getLong(8),rs.getString(9),rs.getString(10),
                      rs.getObject(11,LocalDate.class)}, nota.getId());
+        if (nota.getEstado()==EstadoDocumentoComercial.RASCUNHO && referencias.isEmpty()) return null;
         if (referencias.size()!=1) throw new ConflictException("Nota de crédito sem referência histórica única");
         var r=referencias.getFirst();
         boolean mesmaIdentidade="FT".equals(r[4]) && r[1] instanceof String numero && !numero.isBlank()

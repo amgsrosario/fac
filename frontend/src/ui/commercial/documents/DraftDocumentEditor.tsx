@@ -4,7 +4,7 @@ import { EmissionAssessment, EmissionReadinessMessages, emissionConfirmation } f
 import { KeyboardEvent, MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { InputNumber, InputNumberValueChangeEvent } from "primereact/inputnumber";
 import { useNavigate, useParams } from "react-router-dom";
-import { apiFetch, hasPermission, AuthSession } from "../../../api";
+import { apiFetch, getAuthSession, hasPermission, AuthSession } from "../../../api";
 import { DesktopShell, EntityLookupColumn, EntityLookupDialog, EntityLookupField, EntityLookupSearchField, FacButton, FacInputText, FacMessage, FacSelect, MobileShell, ResponsiveSlot, useFacToast } from "../../fac";
 import { CommercialSidebar } from "../shared";
 import { lookupSelected } from "../../../lookups/useRemoteLookup";
@@ -80,6 +80,8 @@ type DiagnosticoDocumento = {
 type DocumentoImpressao = {
   documento: DocumentoComercial;
   linhas: LinhaDocumento[];
+  referenciaRectificacao?: { documentoId: number; motivo: string } | null;
+  referenciasLinhas?: { linhaNotaId: number; linhaOrigemId: number }[] | null;
 };
 
 type TipoDocumento = { id: string; descricao: string; areaGestao: number };
@@ -871,6 +873,10 @@ export default function DraftDocumentEditor({ currentUser, embedded = false, onL
       {recalculationWarning && isDraft && <FacMessage tone="warning" title="Rascunho recalculado">As regras fiscais actuais alteraram os valores do rascunho. Revê as linhas e os totais antes da emissão.</FacMessage>}
       {previewError && isDraft && <FacMessage tone="error" title="Cálculo fiscal">{previewError}</FacMessage>}
       {notice && <div className="fac-draft-message success" role="status"><span aria-hidden="true">✓</span><span>{notice}</span></div>}
+      {documento && documento.tipoDocumentoId === "NC" && documento.estado === "RASCUNHO" && canEditCurrent &&
+        <NcOrigem documento={documento} impressao={impressao} linhas={lines} dirty={dirty} onError={setError} onSaved={() => { setNotice("Factura e linhas de origem guardadas."); void loadInitial(); }} />}
+      {documento && documento.tipoDocumentoId === "NC" && documento.estado === "EMITIDO" && hasPermission("TESOURARIA_GERIR", currentUser) &&
+        <NcCredito key={documento.id} notaId={documento.id} onError={setError} />}
       {loading ? (
         <div className="fac-draft-loading">A carregar rascunho.</div>
       ) : (
@@ -1453,6 +1459,114 @@ async function fetchPage<T>(url: string): Promise<Page<T>> {
 
 
 
+function NcCredito({ notaId, onError }: { notaId: number; onError: (message: string | null) => void }) {
+  type Pendente = { id: number; documento: string; saldo: number };
+  type Aplicacao = { id: string; documento: string; valor: number; utilizador: string; data: string };
+  type Dados = { disponivel: number; pendentes: Pendente[]; historico: Aplicacao[] };
+  const [dados, setDados] = useState<Dados | null>(null);
+  const [pendente, setPendente] = useState("");
+  const [valor, setValor] = useState("");
+  const [busy, setBusy] = useState(false);
+  type PedidoCredito = { id: string; pendenteId: number; valor: number; documento: string };
+  const chavePedido = `fac-nc-pedido-${window.location.origin}-${getAuthSession()?.codigo ?? "sem-utilizador"}-${notaId}`;
+  const [pedido, setPedido] = useState<PedidoCredito | null>(() => {
+    try { return JSON.parse(localStorage.getItem(chavePedido) || "null") as PedidoCredito | null; }
+    catch { return null; }
+  });
+  const money = (amount: number) => new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(amount);
+  useEffect(() => {
+    let active = true;
+    requestJson<Dados>(`/api/demo-nc/${notaId}/credito`).then((item) => { if (active) setDados(item); }).catch((err) => { if (active) onError(err instanceof Error ? err.message : "Não foi possível consultar o crédito."); });
+    return () => { active = false; };
+  }, [notaId]);
+  async function aplicar() {
+    if (pedido) {
+      setBusy(true);
+      try {
+        await enviar(pedido);
+      } catch (err) { onError(err instanceof Error ? err.message : "Não foi possível confirmar a aplicação."); }
+      finally { setBusy(false); }
+      return;
+    }
+    const montante = Number(valor.replace(",", "."));
+    if (!pendente || !Number.isFinite(montante) || montante < 0.01 || Math.abs(montante * 100 - Math.round(montante * 100)) > 1e-8) {
+      onError("Selecciona um pendente e indica um valor em cêntimos, de pelo menos 0,01 €."); return;
+    }
+    const seleccionado = dados?.pendentes.find((item) => String(item.id) === pendente);
+    if (!seleccionado || !window.confirm(`Aplicar ${money(montante)} do crédito à factura ${seleccionado.documento}?`)) return;
+    const novo = { id: crypto.randomUUID(), pendenteId: Number(pendente), valor: montante, documento: seleccionado.documento };
+    localStorage.setItem(chavePedido, JSON.stringify(novo)); setPedido(novo); setBusy(true);
+    try {
+      await enviar(novo);
+    } catch (err) { onError(err instanceof Error ? err.message : "Não foi possível aplicar o crédito."); }
+    finally { setBusy(false); }
+  }
+  async function enviar(item: PedidoCredito) {
+    const resultado = await requestJson<{ estado: string; motivo: string | null }>(`/api/demo-nc/${notaId}/compensacoes`, { id: item.id, pendenteId: item.pendenteId, valor: item.valor }, "POST");
+    if (resultado.estado !== "CONFIRMADO" && resultado.estado !== "RECUSADO") throw new Error("Resultado indeterminado; confirme novamente o mesmo pedido.");
+    localStorage.removeItem(chavePedido); setPedido(null);
+    if (resultado.estado === "RECUSADO") {
+      setPendente(String(item.pendenteId)); setValor(String(item.valor));
+      onError(resultado.motivo || "Compensação recusada.");
+    } else { setPendente(""); setValor(""); onError(null); }
+    try { setDados(await requestJson<Dados>(`/api/demo-nc/${notaId}/credito`)); }
+    catch { onError("Resultado registado, mas não foi possível actualizar os saldos. Reabra a nota antes de continuar."); setDados(null); }
+  }
+  if (!dados) return null;
+  return <section className="fac-draft-message" aria-label="Crédito do cliente">
+    <strong>Crédito disponível: {money(dados.disponivel)}</strong>
+    {pedido && <p>Aplicação por confirmar: {pedido.documento} — {money(pedido.valor)}. Repita a confirmação para apurar o resultado antes de iniciar outra aplicação.</p>}
+    {(dados.disponivel > 0 || pedido) && <><label>Factura a compensar <select disabled={!!pedido || busy} value={pendente} onChange={(event) => setPendente(event.target.value)}><option value="">Seleccionar pendente</option>{dados.pendentes.map((item) => <option key={item.id} value={item.id}>{item.documento} — {money(item.saldo)}</option>)}</select></label>
+      <label>Valor a aplicar <input disabled={!!pedido || busy} inputMode="decimal" value={valor} onChange={(event) => setValor(event.target.value)} /></label>
+      <button type="button" disabled={busy} onClick={() => void aplicar()}>{pedido ? "Confirmar resultado" : "Aplicar crédito"}</button></>}
+    {dados.historico.length > 0 && <><strong>Histórico de aplicações</strong><ul>{dados.historico.map((item) => <li key={item.id}>{item.documento} — {money(item.valor)} — {item.utilizador} — {item.data}</li>)}</ul></>}
+  </section>;
+}
+
+function NcOrigem({ documento, impressao, linhas, dirty, onError, onSaved }: { documento: DocumentoComercial; impressao: DocumentoImpressao | null; linhas: EditorLine[]; dirty: boolean; onError: (message: string | null) => void; onSaved: () => void }) {
+  type Factura = { id: number; numero: string; data: string; total: number };
+  const [facturas, setFacturas] = useState<Factura[]>([]);
+  const [factura, setFactura] = useState("");
+  const [originais, setOriginais] = useState<LinhaDocumento[]>([]);
+  const [vinculos, setVinculos] = useState<Record<string, string>>({});
+  const [motivo, setMotivo] = useState("");
+  const comerciais = linhas.filter((linha) => linha.tipoLinha === "COMERCIAL" && linha.id);
+  useEffect(() => {
+    if (impressao?.documento.id !== documento.id || !impressao.referenciaRectificacao) return;
+    setFactura(String(impressao.referenciaRectificacao.documentoId));
+    setMotivo(impressao.referenciaRectificacao.motivo);
+  }, [documento.id, impressao]);
+  useEffect(() => {
+    let active = true;
+    requestJson<Factura[]>(`/api/demo-nc/facturas?clienteId=${documento.clienteId}`).then((items) => { if (active) setFacturas(items); }).catch((err) => { if (active) onError(err instanceof Error ? err.message : "Não foi possível obter facturas."); });
+    return () => { active = false; };
+  }, [documento.clienteId]);
+  useEffect(() => {
+    let active = true;
+    setOriginais([]); setVinculos({});
+    if (factura) requestJson<LinhaDocumento[]>(`/api/documentos-comerciais/${factura}/linhas`).then((items) => { if (active) { setOriginais(items.filter((line) => line.tipoLinha === "COMERCIAL")); if (String(impressao?.referenciaRectificacao?.documentoId) === factura) setVinculos(Object.fromEntries((impressao?.referenciasLinhas ?? []).map((line) => [String(line.linhaNotaId), String(line.linhaOrigemId)]))); } }).catch((err) => { if (active) onError(err instanceof Error ? err.message : "Não foi possível obter linhas da factura."); });
+    return () => { active = false; };
+  }, [factura]);
+  async function guardarOrigem() {
+    if (dirty || !factura || !motivo.trim() || comerciais.length === 0 || comerciais.some((linha) => !vinculos[String(linha.id)])) {
+      onError("Guarda o rascunho e selecciona a factura, o motivo e a origem de cada linha."); return;
+    }
+    try {
+      await requestNoContent(`/api/demo-nc/${documento.id}/origem`, "PUT", { facturaId: Number(factura), motivo: motivo.trim(), linhas: comerciais.map((linha) => ({ linhaNotaId: linha.id, linhaOrigemId: Number(vinculos[String(linha.id)]) })) });
+      onError(null); onSaved();
+    } catch (err) { onError(err instanceof Error ? err.message : "Não foi possível guardar a origem."); }
+  }
+  return <section className="fac-draft-message" aria-label="Factura e linhas de origem">
+    <strong>Factura e linhas de origem</strong>
+    <label>Factura <select value={factura} onChange={(event) => setFactura(event.target.value)}><option value="">Seleccionar factura</option>{facturas.map((item) => <option value={item.id} key={item.id}>{item.numero} — {item.data}</option>)}</select></label>
+    {facturas.length === 100 && <span>São apresentadas as 100 facturas mais recentes deste cliente.</span>}
+    <label>Motivo <input value={motivo} maxLength={50} onChange={(event) => setMotivo(event.target.value)} /></label>
+    {comerciais.map((linha) => <label key={linha.id}>Linha da NC {linha.numeroLinha} — {linha.descricao}<select value={vinculos[String(linha.id)] ?? ""} onChange={(event) => setVinculos((current) => ({ ...current, [String(linha.id)]: event.target.value }))}><option value="">Seleccionar linha da factura</option>{originais.map((original) => <option value={original.id} key={original.id}>{original.numeroLinha} — {original.descricao}</option>)}</select></label>)}
+    <button type="button" disabled={dirty} onClick={() => void guardarOrigem()}>Guardar origem</button>
+    {dirty && <span>Guarda primeiro as alterações do rascunho.</span>}
+  </section>;
+}
+
 async function requestJson<T>(url: string, body?: unknown, method: "GET" | "POST" | "PUT" = "GET"): Promise<T> {
   const response = await apiFetch(url, body === undefined ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error(await responseError(response));
@@ -1749,6 +1863,9 @@ function money(value: number) {
 }
 
 function documentRef(documento: DocumentoComercial) {
+  if (!documento.numeroDocumentoCompleto && documento.numeroDocumento == null) {
+    return `${documento.tipoDocumentoId} ${documento.serie} (rascunho)`;
+  }
   return documento.numeroDocumentoCompleto || `${documento.tipoDocumentoId} ${documento.serie}/${documento.numeroDocumento ?? documento.id}`;
 }
 

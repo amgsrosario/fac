@@ -195,5 +195,37 @@ Noutro rascunho, uma falha financeira artificial identificada por
 em rascunho, sem número, evidência ou crédito; o saldo manteve-se em 86,10 €
 e o numerador em 1. O trigger de injecção foi removido. A exportação SAF-T do
 período respondeu HTTP 409 com «Não foi possível comprovar a configuração ou
-validar o XML da demo»; o exportador actual não suporta NC. A experiência
+validar o XML da demo»; nessa versão o exportador ainda não suportava NC. A experiência
 não constitui aceitação nem revisão final. A 18272 respondeu HTTP 200.
+
+Continuação experimental: os vínculos da `NC NC26/3` foram seleccionados e
+guardados no navegador; a emissão de 36,90 € reduziu a `FT DEMO26/1` de
+49,20 € para 12,30 €. A `NC NC26/4`, de 123,00 €, foi emitida pela interface
+com origem na `FT DEMO26/2`, reduzindo o seu saldo de 123,00 € para zero.
+Nenhuma das NC criou recibos. Para 30/11/2026, foi descarregado na interface
+um XML com a FT DEMO26/1 e três NC de 36,90 €, com TotalCredit 100,00 € e
+TotalDebit 90,00 € de base; o próprio ficheiro passou XSD 1.04_01, SHA-256
+`5caf56fec905cd10dac3249dd27f28ea0dc88b427a24bec5ddd9cbfb7a563ca0`.
+Esse ficheiro é anterior à FT DEMO26/2 e à NC NC26/4. XSD não comprova a
+correcção fiscal. A AT, FAQ 2768, indica valores positivos em DebitAmount
+para linhas de notas de crédito: https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/questoes_frequentes/pages/faqs-00082.aspx
+
+Continuação da recuperação: no cluster sintético autorizado, uma resposta de
+compensação foi deliberadamente perdida após o serviço a receber. A repetição
+pelo navegador recuperou uma única aplicação de 1,00 €; o crédito passou de
+6,90 € para 5,90 € e a dívida de destino de 86,10 € para 85,10 €. Uma recusa
+por 99,00 € foi também perdida e recuperada: a mensagem foi apresentada, os
+saldos não mudaram e uma tentativa corrigida de 0,50 € foi aceite. As capturas
+estão em `ordem19-tx-runtime/recuperacao-confirmada.png` e
+`ordem19-tx-runtime/recusa-perdida-recuperada.png`, fora do repositório.
+O ledger experimental mantém um resultado terminal por identificador, sem
+converter a compensação num recibo.
+
+Na regressão de cobranças, os recibos RC DEMO26/2 e RC DEMO26/3 aplicaram
+10,00 € e 83,00 € à FT DEMO26/5, após crédito de 30,00 €, deixando saldo zero;
+a factura e ambos os recibos permaneceram no histórico. A exportação recusou
+inicialmente a sequência por desconhecer a compensação. O exportador foi
+estendido para considerar os movimentos de crédito comprovados na sequência de
+saldos; a integridade dos movimentos depende dos controlos imutáveis do ledger
+experimental, não da assinatura da NC. A validação fiscal e a revisão final
+continuam necessárias.

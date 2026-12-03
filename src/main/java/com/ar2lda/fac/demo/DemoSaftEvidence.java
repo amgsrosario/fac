@@ -23,6 +23,7 @@ final class DemoSaftEvidence implements SaftFtExport.Evidence {
     private final String expectedVersion;
     private final boolean receiptsEnabled;
     private final boolean immediateFrEnabled;
+    private final boolean creditNotesEnabled;
     private final Map<Long,Map<String,Object>> pinnedEvidence;
 
     DemoSaftEvidence(JdbcTemplate db, ObjectMapper mapper, Environment environment) {
@@ -38,10 +39,12 @@ final class DemoSaftEvidence implements SaftFtExport.Evidence {
         this.expectedVersion = DemoSignatureSource.versionFor(environment);
         this.receiptsEnabled = environment.getProperty("fac.demo.saft.receipts-enabled", Boolean.class, false);
         this.immediateFrEnabled = environment.getProperty("fac.demo.fr.enabled", Boolean.class, false);
+        this.creditNotesEnabled = environment.getProperty("fac.demo.nc.enabled", Boolean.class, false);
     }
 
     @Override public boolean supportsFullReceipts() { return receiptsEnabled; }
     @Override public boolean supportsImmediateFr() { return immediateFrEnabled; }
+    @Override public boolean supportsCreditNotes() { return creditNotesEnabled; }
 
     @Override public boolean verifiesReceipt(long id) {
         try {
