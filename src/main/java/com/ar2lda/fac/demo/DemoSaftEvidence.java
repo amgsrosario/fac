@@ -23,10 +23,16 @@ final class DemoSaftEvidence implements SaftFtExport.Evidence {
     private final String expectedVersion;
     private final boolean receiptsEnabled;
     private final boolean immediateFrEnabled;
+    private final Map<Long,Map<String,Object>> pinnedEvidence;
 
     DemoSaftEvidence(JdbcTemplate db, ObjectMapper mapper, Environment environment) {
+        this(db,mapper,environment,Map.of());
+    }
+
+    DemoSaftEvidence(JdbcTemplate db, ObjectMapper mapper, Environment environment, Map<Long,Map<String,Object>> pinnedEvidence) {
         this.db = db;
         this.mapper = mapper;
+        this.pinnedEvidence = Map.copyOf(pinnedEvidence);
         this.trustedFingerprint = environment.getRequiredProperty("fac.demo.saft.public-key-sha256");
         this.trustedManifest = environment.getRequiredProperty("fac.demo.saft.manifest-sha256");
         this.expectedVersion = DemoSignatureSource.versionFor(environment);
@@ -80,6 +86,7 @@ final class DemoSaftEvidence implements SaftFtExport.Evidence {
     }
 
     private Map<String,Object> evidence(long id) {
+        if (pinnedEvidence.containsKey(id)) return pinnedEvidence.get(id);
         var records = db.queryForList("select * from demo_saft_signature_evidence where documento_id=?", id);
         if (records.size() != 1) throw new SaftFtExport.Refusal("Factura " + id + ": falta a prova original da assinatura demo");
         return records.get(0);
@@ -148,6 +155,14 @@ final class DemoSaftEvidence implements SaftFtExport.Evidence {
                     {"valorBruto","valor_bruto"},{"valorDesconto","valor_desconto"},{"valorIvaTotal","valor_iva_total"},
                     {"valorTotal","valor_total"},{"dataPrestacao","data_prestacao"}};
             for (var pair : documentFields) if (!same(doc.path(pair[0]), persisted.get(pair[1]))) return false;
+            if ("NC".equals(persisted.get("id_tipo_documento"))) {
+                var refs=db.queryForList("select documento_origem_id,numero_origem,data_origem,motivo from nc_referencia where documento_nc_id=?",id);
+                if (refs.size()!=1) return false;
+                var ref=archived.path("referenciaRectificacao");
+                String[][] fields={{"documentoId","documento_origem_id"},{"numero","numero_origem"},
+                        {"data","data_origem"},{"motivo","motivo"}};
+                for (var pair:fields) if (!same(ref.path(pair[0]),refs.getFirst().get(pair[1]))) return false;
+            }
             if ("FR".equals(persisted.get("projection_external_type"))
                     && (!same(doc.path("mPagamentoId"),persisted.get("id_mpagamento"))
                         || !same(doc.path("liquidado"),persisted.get("liquidado")))) return false;
@@ -161,6 +176,28 @@ final class DemoSaftEvidence implements SaftFtExport.Evidence {
             for (int i=0;i<rows.size();i++) for (var pair:lineFields)
                 if (!same(archived.path("linhas").get(i).path(pair[0]),rows.get(i).get(pair[1]))) return false;
             long commercial=rows.stream().filter(row -> "COMERCIAL".equals(row.get("tipo_linha"))).count();
+            if ("NC".equals(persisted.get("id_tipo_documento"))) {
+                var bindings=db.queryForList("""
+                        select b.linha_nc_id,b.linha_origem_id,o.numero_linha as numero_origem from nc_linha_origem_rascunho b
+                        join nc_referencia r on r.documento_nc_id=b.documento_nc_id
+                        join linha_documento_comercial n on n.id=b.linha_nc_id and n.id_documento_comercial=b.documento_nc_id
+                        join linha_documento_comercial o on o.id=b.linha_origem_id and o.id_documento_comercial=r.documento_origem_id
+                        where b.documento_nc_id=? order by b.linha_nc_id
+                        """,id);
+                var signedBindings=archived.path("referenciasLinhas");
+                if (!signedBindings.isArray() || commercial==0 || bindings.size()!=commercial || signedBindings.size()!=commercial)
+                    return false;
+                var bound=new java.util.HashSet<Long>();
+                for (int i=0;i<bindings.size();i++) {
+                    var binding=bindings.get(i); var signedBinding=signedBindings.get(i);
+                    if (!same(signedBinding.path("linhaNotaId"),binding.get("linha_nc_id"))
+                            || !same(signedBinding.path("linhaOrigemId"),binding.get("linha_origem_id"))
+                            || !same(signedBinding.path("numeroOrigem"),binding.get("numero_origem"))) return false;
+                    long lineId=((Number)binding.get("linha_nc_id")).longValue();
+                    if (!bound.add(lineId) || rows.stream().noneMatch(row -> ((Number)row.get("id")).longValue()==lineId
+                            && "COMERCIAL".equals(row.get("tipo_linha")))) return false;
+                }
+            }
             if (envelope.path("lineFacts").size()!=commercial) return false;
             var ids=new java.util.HashSet<Long>();
             for (JsonNode fact:envelope.path("lineFacts")) {

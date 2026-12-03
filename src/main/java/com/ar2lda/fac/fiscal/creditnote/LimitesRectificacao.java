@@ -22,6 +22,14 @@ public final class LimitesRectificacao {
             throw new IllegalArgumentException("Rectificação sem valores");
     }
 
+    /** Fecho monetário conservador: não exige devolução integral da quantidade. */
+    public static void validarIntegral(Valores original, Valores anteriores, Valores proposta) {
+        validar(original, anteriores, proposta);
+        if (anteriores.base().add(proposta.base()).compareTo(original.base()) != 0
+                || anteriores.imposto().add(proposta.imposto()).compareTo(original.imposto()) != 0)
+            throw new IllegalArgumentException("Rectificação integral deixa resíduo histórico por validar");
+    }
+
     private static BigDecimal validarCampo(String nome, BigDecimal original, BigDecimal anterior,
                                             BigDecimal proposto, int escalaHistorica, int escalaProposta) {
         BigDecimal o = exacto(original, escalaHistorica, nome);

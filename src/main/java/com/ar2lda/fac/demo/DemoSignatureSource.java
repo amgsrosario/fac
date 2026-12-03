@@ -90,9 +90,11 @@ public class DemoSignatureSource implements FiscalDocumentSignatureSource, Initi
                 select count(*) from serie where not (
                   (serie='DEMO26' and ((id_tipo_documento='FT' and codigo_at='DEMO-FT')
                                   or (id_tipo_documento='RC' and codigo_at='DEMO-RC')))
-                  or (%s and serie='FR26' and id_tipo_documento='FRE' and codigo_at='DEMO-FRE'))
+                  or (%s and serie='FR26' and id_tipo_documento='FRE' and codigo_at='DEMO-FRE')
+                  or (%s and serie='NC26' and id_tipo_documento='NC' and codigo_at='DEMO-NC'))
                    or codigo_at is null
-                """.formatted(environment.getProperty("fac.demo.fr.enabled",Boolean.class,false)),Long.class);
+                """.formatted(environment.getProperty("fac.demo.fr.enabled",Boolean.class,false),
+                              environment.getProperty("fac.demo.nc.enabled",Boolean.class,false)),Long.class);
         if (incompatible==null || incompatible!=0) throw rejected();
     }
 
@@ -113,10 +115,14 @@ public class DemoSignatureSource implements FiscalDocumentSignatureSource, Initi
         // Repeat the checks on use: post-start configuration changes cannot silently enable real series.
         validateEnvironment(); validateDatabaseAndSeries();
         boolean supported=Set.of("FT","RC").contains(type)
-                || environment.getProperty("fac.demo.fr.enabled",Boolean.class,false) && "FRE".equals(type);
-        boolean approvedSeries = "FRE".equals(type) ? "FR26".equals(series) : "DEMO26".equals(series);
+                || environment.getProperty("fac.demo.fr.enabled",Boolean.class,false) && "FRE".equals(type)
+                || environment.getProperty("fac.demo.nc.enabled",Boolean.class,false) && "NC".equals(type);
+        boolean approvedSeries = "FRE".equals(type) ? "FR26".equals(series)
+                : "NC".equals(type) ? "NC26".equals(series) : "DEMO26".equals(series);
         if (key==null || id==null || !approvedSeries || !supported
                 || !("DEMO-"+type+"-").concat(String.valueOf(number)).equals(atcud)) throw rejected();
+        if ("NC".equals(type) && (!environment.getProperty("fac.demo.saft.capture-evidence",Boolean.class,false)
+                || !(snapshot instanceof DocumentoComercialImpressaoDto commercial) || !ncSnapshotCompleto(commercial))) throw rejected();
         try {
             var signer=java.security.Signature.getInstance("SHA256withRSA");
             byte[] signedBytes = mapper.writeValueAsBytes(snapshot);
@@ -142,6 +148,18 @@ public class DemoSignatureSource implements FiscalDocumentSignatureSource, Initi
         } catch (GeneralSecurityException | java.io.IOException error) {
             throw new IllegalStateException("Não foi possível produzir assinatura exclusivamente demonstrativa",error);
         }
+    }
+
+    private static boolean ncSnapshotCompleto(DocumentoComercialImpressaoDto nota) {
+        var referencia=nota.referenciaRectificacao(); var linhas=nota.referenciasLinhas();
+        if (referencia==null || referencia.documentoId()<=0 || referencia.numero()==null || referencia.numero().isBlank()
+                || referencia.data()==null || referencia.motivo()==null || referencia.motivo().isBlank() || linhas==null) return false;
+        var comerciais=nota.linhas().stream().filter(l->l.tipoLinha()==com.ar2lda.fac.model.TipoLinhaDocumento.COMERCIAL)
+                .map(com.ar2lda.fac.controller.dto.LinhaDocumentoComercialDto::id).collect(java.util.stream.Collectors.toSet());
+        return !comerciais.isEmpty() && !comerciais.contains(null) && linhas.size()==comerciais.size()
+                && linhas.stream().allMatch(l->l.linhaOrigemId()>0 && l.numeroOrigem()>0)
+                && linhas.stream().map(DocumentoComercialImpressaoDto.ReferenciaLinha::linhaNotaId)
+                    .collect(java.util.stream.Collectors.toSet()).equals(comerciais);
     }
 
     private void archiveReceiptEvidence(DocumentoFinanceiroImpressaoDto receipt, byte[] bytes, byte[] signature)

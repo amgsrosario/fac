@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -141,6 +142,34 @@ class DocumentoComercialPdfServiceTests {
         try (PDDocument cancelled = Loader.loadPDF(variants.get(5))) {
             assertThat(new PDFTextStripper().getText(cancelled)).contains("DOCUMENTO ANULADO", "Motivo: Erro de demonstração");
         }
+    }
+
+    @Test
+    void notaCreditoExigeEImprimeReferenciaDaFactura() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(pdfService,"demoNcEnabled",true);
+        var base=criarImpressao(1, Scenario.standard());
+        when(base.documento().tipoDocumentoId()).thenReturn("NC");
+        assertThatThrownBy(()->gerar(base)).hasMessageContaining("referência completa");
+        var ref=new DocumentoComercialImpressaoDto.ReferenciaRectificacao(17,"FT DEMO26/7",
+                LocalDate.of(2026,11,27),"Correcção de preço");
+        assertThatThrownBy(()->gerar(new DocumentoComercialImpressaoDto(base.empresa(),base.documento(),base.linhas(),ref)))
+                .hasMessageContaining("referência completa às linhas originais");
+        when(base.linhas().getFirst().id()).thenReturn(6L);
+        var nc=new DocumentoComercialImpressaoDto(base.empresa(),base.documento(),base.linhas(),ref,
+                List.of(new DocumentoComercialImpressaoDto.ReferenciaLinha(6,7,3)));
+        try (PDDocument pdf=Loader.loadPDF(gerar(nc))) {
+            assertThat(new PDFTextStripper().getText(pdf)).contains("FT DEMO26/7", "27/11/2026", "Correcção de preço", "Linha da factura original: 3");
+        }
+    }
+
+    @Test
+    void ncDemoNaoPerdeExigenciaDeReferenciaQuandoFlagDesligadaOuQrCorrupto() {
+        var base=criarImpressao(1, Scenario.standard());
+        when(base.documento().tipoDocumentoId()).thenReturn("NC");
+        when(base.documento().serie()).thenReturn("NC26");
+        when(base.documento().qrPayload()).thenReturn("payload-corrompido");
+        org.springframework.test.util.ReflectionTestUtils.setField(pdfService,"demoNcEnabled",false);
+        assertThatThrownBy(()->gerar(base)).hasMessageContaining("referência completa");
     }
 
     @Test
