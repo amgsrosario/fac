@@ -67,7 +67,7 @@ public class DemoNcCreditController {
     @PostMapping("/{id}/compensacoes")
     @Transactional
     public Resultado compensar(@PathVariable long id,@Valid @RequestBody Pedido pedido) {
-        validarNota(id);
+        DemoSignatureSource.validateIdentity(environment,db); DemoSignatureSource.validateSeries(db,environment);
         var actor=users.resolve(null,"aplicar crédito");
         db.queryForList("select pg_advisory_xact_lock(hashtextextended(?,0))", "NC_COMPENSACAO:" + pedido.id());
         var anteriores=db.queryForList("select documento_nc_id,pendente_id,valor,utilizador_codigo from nc_compensacao where id=?",pedido.id());
@@ -75,7 +75,7 @@ public class DemoNcCreditController {
             var a=anteriores.getFirst();
             if (((Number)a.get("documento_nc_id")).longValue()!=id || ((Number)a.get("pendente_id")).longValue()!=pedido.pendenteId()
                     || ((BigDecimal)a.get("valor")).compareTo(pedido.valor())!=0 || !actor.getCodigo().equals(a.get("utilizador_codigo")))
-                throw new ConflictException("Identificador de pedido já usado com outros dados");
+                return new Resultado("RECUSADO","Identificador de pedido já usado com outros dados");
             return new Resultado("CONFIRMADO",null);
         }
         var recusas=db.queryForList("select documento_nc_id,pendente_id,valor,utilizador_codigo,motivo from nc_compensacao_recusa where id=?",pedido.id());
@@ -83,11 +83,11 @@ public class DemoNcCreditController {
             var r=recusas.getFirst();
             if (((Number)r.get("documento_nc_id")).longValue()!=id || ((Number)r.get("pendente_id")).longValue()!=pedido.pendenteId()
                     || ((BigDecimal)r.get("valor")).compareTo(pedido.valor())!=0 || !actor.getCodigo().equals(r.get("utilizador_codigo")))
-                throw new ConflictException("Identificador de pedido já usado com outros dados");
+                return new Resultado("RECUSADO","Identificador de pedido já usado com outros dados");
             return new Resultado("RECUSADO",(String)r.get("motivo"));
         }
-        try { ledger.compensar(pedido.id(),id,pedido.pendenteId(),pedido.valor(),actor.getCodigo()); }
-        catch (BadRequestException ex) {
+        try { validarNota(id); ledger.compensar(pedido.id(),id,pedido.pendenteId(),pedido.valor(),actor.getCodigo()); }
+        catch (BadRequestException | ConflictException ex) {
             db.update("insert into nc_compensacao_recusa(id,documento_nc_id,pendente_id,valor,utilizador_codigo,motivo) values (?,?,?,?,?,?)",
                     pedido.id(),id,pedido.pendenteId(),pedido.valor(),actor.getCodigo(),ex.getMessage());
             return new Resultado("RECUSADO",ex.getMessage());
