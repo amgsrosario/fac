@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Paginator } from "primereact/paginator";
 import { useNavigate } from "react-router-dom";
 import { apiFetch, getAuthSession, hasPermission } from "./api";
+import { downloadDocumentPdf } from "./downloadDocumentPdf";
 import { ColumnSelector, ConfigurableColumn, useConfiguredColumns } from "./ColumnSelector";
 import { EntityDetailOverlay } from "./EntityContext";
 import { decimal, integer, money } from "./ui/tuuli/format";
@@ -383,11 +384,7 @@ export default function DocumentosView({ initialCreationOpen = false }: { initia
     setLoading(true);
     setMessage(null);
     try {
-      const response = await apiFetch(`/api/documentos-comerciais/${id}/pdf`);
-      if (!response.ok) throw new Error(await responseError(response));
-      const url = URL.createObjectURL(await response.blob());
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await downloadDocumentPdf(id);
       setDocumentos((current) => current.map((item) => item.id === id ? { ...item, impresso: true } : item));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível gerar o PDF.");
@@ -644,7 +641,7 @@ export default function DocumentosView({ initialCreationOpen = false }: { initia
         <div className="fac-document-selection-actions tuuli-context-actions">
           {!selectedIsDraft && <button className="fac-context-action" disabled={loading} onClick={() => navigate(`/documentos/${selected.id}`)} type="button">Consultar</button>}
           {selectedIsDraft && canEdit && <button className="fac-context-action" disabled={loading} onClick={() => navigate(`/documentos/${selected.id}`)} type="button">Editar</button>}
-          {(selected.estado === "EMITIDO" || selected.estado === "ANULADO") && canPdf && <button aria-label={`Abrir PDF de ${reference(selected)}`} className="fac-context-action" disabled={loading} onClick={() => openPdf(selected.id)} title="Abrir PDF" type="button">PDF</button>}
+          {(selected.estado === "EMITIDO" || selected.estado === "ANULADO") && canPdf && <button aria-label={`Descarregar PDF de ${reference(selected)}`} className="fac-context-action" disabled={loading} onClick={() => openPdf(selected.id)} title="Descarregar PDF" type="button">PDF</button>}
           <button className="fac-context-action" disabled={loading} onClick={() => setDetailOpen(true)} ref={detailTriggerRef} type="button">Detalhe</button>
           {((selectedIsDraft && (canEmit || canDeleteDraft)) || (selected.estado === "EMITIDO" && canAnnul)) && <details className="fac-context-menu">
             <summary aria-haspopup="menu" aria-label={`Mais ações para ${reference(selected)}`} title="Mais ações"><span>Mais</span><i aria-hidden="true" className="pi pi-chevron-down" /></summary>
@@ -785,7 +782,7 @@ function reference(documento: DocumentoComercial) {
 
 function documentoColumnValue(documento: DocumentoComercial, key: string) {
   switch (key) {
-    case "documento": return reference(documento);
+    case "documento": return <>{documento.tipoDocumentoId === "NC" && "Nota de crédito · "}{reference(documento)}</>;
     case "cliente": return documento.clienteNome;
     case "nif": return documento.clienteNif;
     case "emissao": return datePt(documento.dataEmissao);
