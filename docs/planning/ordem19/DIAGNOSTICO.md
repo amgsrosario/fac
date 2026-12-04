@@ -247,3 +247,11 @@ aviso de demonstração; identifica a FT DEMO26/4 e apresenta base 10,00 €, IV
 As capturas e os PDFs ficam no ThinkPad em `ordem19-pdf-evidencias/`, fora do
 repositório. O teste multipágina do gerador verifica também o aviso e o título
 em cada página. Esta prova não modifica o PR #91.
+
+O Executivo aceitou a melhoria de PDF em demonstração no commit funcional
+`568ce3e949f29044a5f39e3b926376736bb90081`. A prova no navegador cobriu a FT e
+a NC acima numa das vistas; a FR e as restantes vistas não foram ensaiadas
+individualmente. A revisão independente foi favorável para demonstração e
+confirmou os identificadores dos ficheiros e a diferença da variante sintética.
+A apresentação da melhoria em PR próprio para `feature/visual-redesign` fica
+condicionada à integração autorizada do PR #91 e à decisão da Administração.
