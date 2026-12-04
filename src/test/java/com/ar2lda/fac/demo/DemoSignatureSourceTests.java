@@ -83,6 +83,18 @@ class DemoSignatureSourceTests {
         var d=mock(DocumentoComercialDto.class);
         assertThatThrownBy(()->provider.commercialQr(new DocumentoComercialImpressaoDto(null,d,java.util.List.of()))).isInstanceOf(IllegalStateException.class);
     }
+    @Test void creditNoteRequiresExplicitDemoFlagEvidenceAndCompleteReferences() throws Exception {
+        var provider=source("demo","fac_demo","7702000000000000000",0); provider.afterPropertiesSet();
+        var d=mock(DocumentoComercialDto.class); when(d.id()).thenReturn(1L); when(d.tipoDocumentoId()).thenReturn("NC");
+        when(d.serie()).thenReturn("NC26"); when(d.numeroDocumento()).thenReturn(1L); when(d.atcud()).thenReturn("DEMO-NC-1");
+        var empty=new DocumentoComercialImpressaoDto(null,d,java.util.List.of());
+        assertThatThrownBy(()->provider.commercialQr(empty)).isInstanceOf(IllegalStateException.class);
+        var env=(MockEnvironment)ReflectionTestUtils.getField(provider,"environment");
+        env.setProperty("fac.demo.nc.enabled","true");
+        assertThatThrownBy(()->provider.commercialQr(empty)).isInstanceOf(IllegalStateException.class);
+        env.setProperty("fac.demo.saft.capture-evidence","true");
+        assertThatThrownBy(()->provider.commercialQr(empty)).isInstanceOf(IllegalStateException.class);
+    }
     @Test void defaultIsNoDemoBean() {
         new ApplicationContextRunner().withUserConfiguration(DemoSignatureSource.class)
                 .run(context->assertThat(context).doesNotHaveBean(DemoSignatureSource.class));

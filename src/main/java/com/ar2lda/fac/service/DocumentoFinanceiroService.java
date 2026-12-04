@@ -80,6 +80,7 @@ public class DocumentoFinanceiroService {
     private final ClienteMapper clienteMapper;
     private final AuditoriaService auditoriaService;
     private final com.ar2lda.fac.financial.FinancialCircuitGuard circuitGuard;
+    private final jakarta.persistence.EntityManager entityManager;
 
     @Transactional
     public DocumentoFinanceiroDto create(DocumentoFinanceiroCreateDto dto) {
@@ -306,11 +307,17 @@ public class DocumentoFinanceiroService {
     @Transactional
     public DocumentoFinanceiroDto anular(Long id) {
         DocumentoFinanceiro documento = findDocumento(id);
+        List<LinhaDocumentoFinanceiro> linhas = linhaRepository.findByDocumentoFinanceiroIdOrderByNumeroLinha(documento.getId());
+        // Share the pending-first ordering with receipt issuance and invoice cancellation.
+        // Refresh after the lock so that a later movement committed while waiting is visible.
+        linhas.stream().map(l -> l.getPendente().getId()).distinct().sorted().forEach(pendenteId -> {
+            Pendente pendente = findPendente(pendenteId);
+            entityManager.refresh(pendente, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        });
+        entityManager.refresh(documento, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (documento.isAnulado()) {
             throw new BadRequestException("Documento financeiro ja se encontra anulado");
         }
-
-        List<LinhaDocumentoFinanceiro> linhas = linhaRepository.findByDocumentoFinanceiroIdOrderByNumeroLinha(documento.getId());
         for (LinhaDocumentoFinanceiro linha : linhas) {
             Pendente pendente = linha.getPendente();
             if (pendente.getValorPendente().compareTo(linha.getNovoValorPendente()) != 0) {

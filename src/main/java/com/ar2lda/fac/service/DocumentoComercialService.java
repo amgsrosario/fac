@@ -79,6 +79,9 @@ public class DocumentoComercialService {
     @org.springframework.beans.factory.annotation.Value("${fac.demo.fr.enabled:false}")
     private boolean demoFrEnabled;
 
+    @org.springframework.beans.factory.annotation.Value("${fac.demo.nc.enabled:false}")
+    private boolean demoNcEnabled;
+
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
 
     private final DocumentoComercialRepository documentoRepository;
@@ -113,6 +116,10 @@ public class DocumentoComercialService {
     private final FunctionalAuthorization authorization;
     private final Clock clock;
     private final com.ar2lda.fac.financial.FinancialFtOrigin financialFtOrigin;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final org.springframework.beans.factory.ObjectProvider<com.ar2lda.fac.demo.DemoNcReferenceVerifier> ncReferenceVerifier;
+    private final org.springframework.beans.factory.ObjectProvider<com.ar2lda.fac.demo.DemoNcOriginVerifier> ncOriginVerifier;
+    private final org.springframework.beans.factory.ObjectProvider<com.ar2lda.fac.financial.NotaCreditoLedger> ncLedger;
 
     @Transactional
     public DocumentoComercialDto create(DocumentoComercialCreateDto dto) {
@@ -172,12 +179,83 @@ public class DocumentoComercialService {
                 .map(linha -> linhaMapper.toDTO(linha, documento.getFiscalSnapshotVersion() != null))
                 .toList();
 
+        boolean ncDemoEmitida="NC".equals(documento.getTipoDocumento().getId())
+                && documento.getEstado()!=EstadoDocumentoComercial.RASCUNHO
+                && ("NC26".equals(documento.getSerie())
+                    || com.ar2lda.fac.demo.DemoSignatureSource.isDemoPayload(documento.getQrPayload()));
+        if (ncDemoEmitida) {
+            var verifier=ncReferenceVerifier.getIfAvailable();
+            if (verifier == null) throw new ConflictException("Verificador da referência assinada da NC indisponível");
+            var referencias=verifier.verificarDocumento(documento.getId(),documento.getNumeroDocumentoCompleto());
+            return new DocumentoComercialImpressaoDto(buildEmitenteImpressao(documento),mapper.toDTO(documento),
+                    linhas,referencias.documento(),referencias.linhas());
+        }
+
         return new DocumentoComercialImpressaoDto(
                 buildEmitenteImpressao(documento),
                 mapper.toDTO(documento),
-                linhas
+                linhas,
+                referenciaRectificacao(documento),
+                referenciasLinhas(documento,linhas)
         );
     }
+
+    private List<DocumentoComercialImpressaoDto.ReferenciaLinha> referenciasLinhas(
+            DocumentoComercial nota, List<LinhaDocumentoComercialDto> linhas) {
+        if (!"NC".equals(nota.getTipoDocumento().getId()) ||
+                (!demoNcEnabled && !"NC26".equals(nota.getSerie())
+                        && !com.ar2lda.fac.demo.DemoSignatureSource.isDemoPayload(nota.getQrPayload()))) return null;
+        var referencias=jdbc.query("""
+                select b.linha_nc_id,b.linha_origem_id,o.numero_linha from nc_linha_origem_rascunho b
+                join nc_referencia r on r.documento_nc_id=b.documento_nc_id
+                join linha_documento_comercial n on n.id=b.linha_nc_id and n.id_documento_comercial=b.documento_nc_id
+                join linha_documento_comercial o on o.id=b.linha_origem_id and o.id_documento_comercial=r.documento_origem_id
+                where b.documento_nc_id=? and n.tipo_linha='COMERCIAL' and o.tipo_linha='COMERCIAL' order by b.linha_nc_id
+                """,
+                (rs,n)->new DocumentoComercialImpressaoDto.ReferenciaLinha(rs.getLong(1),rs.getLong(2),rs.getInt(3)),nota.getId());
+        if (nota.getEstado()==EstadoDocumentoComercial.RASCUNHO && referencias.isEmpty()) return null;
+        var comerciais=linhas.stream().filter(l->l.tipoLinha()==com.ar2lda.fac.model.TipoLinhaDocumento.COMERCIAL)
+                .map(LinhaDocumentoComercialDto::id).collect(java.util.stream.Collectors.toSet());
+        if (comerciais.isEmpty() || referencias.size()!=comerciais.size()
+                || !referencias.stream().map(DocumentoComercialImpressaoDto.ReferenciaLinha::linhaNotaId)
+                        .collect(java.util.stream.Collectors.toSet()).equals(comerciais))
+            throw new ConflictException("Cada linha comercial da NC exige uma linha histórica da factura");
+        return referencias;
+    }
+
+    private DocumentoComercialImpressaoDto.ReferenciaRectificacao referenciaRectificacao(DocumentoComercial nota) {
+        if (!"NC".equals(nota.getTipoDocumento().getId())) return null;
+        boolean ncDemoEmitida=nota.getEstado()!=EstadoDocumentoComercial.RASCUNHO
+                && ("NC26".equals(nota.getSerie())
+                || com.ar2lda.fac.demo.DemoSignatureSource.isDemoPayload(nota.getQrPayload()));
+        if (!demoNcEnabled && !ncDemoEmitida) return null;
+        if (ncDemoEmitida) {
+            var verifier=ncReferenceVerifier.getIfAvailable();
+            if (verifier == null) throw new ConflictException("Verificador da referência assinada da NC indisponível");
+            return verifier.verificar(nota.getId(),nota.getNumeroDocumentoCompleto());
+        }
+        var referencias = jdbc.query("""
+                select r.documento_origem_id,r.numero_origem,r.data_origem,r.motivo,
+                       d.id_tipo_documento,d.estado,d.anulado,d.id_cliente,d.id_moeda,
+                       d.numero_documento_completo,d.data_emissao
+                from nc_referencia r join documento_comercial d on d.id=r.documento_origem_id
+                where r.documento_nc_id=?
+                """, (rs,n) -> new Object[]{rs.getLong(1),rs.getString(2),rs.getObject(3,LocalDate.class),rs.getString(4),
+                     rs.getString(5),rs.getString(6),rs.getBoolean(7),rs.getLong(8),rs.getString(9),rs.getString(10),
+                     rs.getObject(11,LocalDate.class)}, nota.getId());
+        if (nota.getEstado()==EstadoDocumentoComercial.RASCUNHO && referencias.isEmpty()) return null;
+        if (referencias.size()!=1) throw new ConflictException("Nota de crédito sem referência histórica única");
+        var r=referencias.getFirst();
+        boolean mesmaIdentidade="FT".equals(r[4]) && r[1] instanceof String numero && !numero.isBlank()
+                && r[2] != null && nota.getCliente().getId().equals(r[7])
+                && nota.getMoeda().getId().equals(r[8]) && java.util.Objects.equals(r[1],r[9])
+                && java.util.Objects.equals(r[2],r[10]) && r[3] instanceof String motivo && !motivo.isBlank();
+        boolean origemActiva="EMITIDO".equals(r[5]) && Boolean.FALSE.equals(r[6]);
+        if (!mesmaIdentidade || (nota.getEstado()==EstadoDocumentoComercial.RASCUNHO && !origemActiva))
+            throw new ConflictException("Referência da nota de crédito não corresponde à factura de origem");
+        return new DocumentoComercialImpressaoDto.ReferenciaRectificacao((Long)r[0],(String)r[1],(LocalDate)r[2],(String)r[3]);
+    }
+
 
     private EmitenteFiscalSnapshotDto buildEmitenteImpressao(DocumentoComercial documento) {
         if (documento.getFiscalSnapshotVersion() != null) {
@@ -369,12 +447,33 @@ public class DocumentoComercialService {
     public DocumentoComercialDto emitirFrProjectado(Long id, DocumentoComercialEmitirDto dto) { return emit(id,dto,true); }
 
     private DocumentoComercialDto emit(Long id, DocumentoComercialEmitirDto dto,boolean immediateAct) {
+        Long ncOrigem=null;
+        if (demoNcEnabled && demoSaftFtOnly && !immediateAct) {
+            var referencias=jdbc.query("""
+                    select r.documento_origem_id,r.numero_origem from nc_referencia r
+                    join documento_comercial n on n.id=r.documento_nc_id
+                    where n.id=? and n.id_tipo_documento='NC' and n.serie='NC26'
+                    """,(rs,n)->new Object[]{rs.getLong(1),rs.getString(2)},id);
+            if (!referencias.isEmpty()) {
+                if (referencias.size()!=1) throw new ConflictException("Referência histórica da NC não é única");
+                var referencia=referencias.getFirst();
+                ncOrigem=(Long)referencia[0];
+                var bloqueios=jdbc.queryForList("select id from pendente where id_documento_comercial=? for update",ncOrigem);
+                if (bloqueios.size()!=1) throw new ConflictException("Factura de origem sem pendente único");
+                var verifier=ncOriginVerifier.getIfAvailable();
+                if (verifier==null || ncLedger.getIfAvailable()==null || ncReferenceVerifier.getIfAvailable()==null)
+                    throw new ConflictException("Circuito de NC demo não está disponível");
+                verifier.verificar(ncOrigem,(String)referencia[1]);
+            }
+        }
         DocumentoComercial documento = findDocumentoForUpdate(id);
         boolean demoDeferredFt="DEMO26".equals(documento.getSerie()) && "FT".equals(documento.getTipoDocumento().getId())
                 && !documento.getTipoDocumento().isLiquidacaoImediata() && !immediateAct;
         boolean demoImmediateFr=demoFrEnabled && "FR26".equals(documento.getSerie()) && "FRE".equals(documento.getTipoDocumento().getId())
                 && documento.getTipoDocumento().isLiquidacaoImediata() && immediateAct;
-        if (demoSaftFtOnly && !(demoDeferredFt || demoImmediateFr))
+        boolean demoNc=ncOrigem!=null && demoNcEnabled && "NC26".equals(documento.getSerie())
+                && "NC".equals(documento.getTipoDocumento().getId()) && !immediateAct;
+        if (demoSaftFtOnly && !(demoDeferredFt || demoImmediateFr || demoNc))
             throw new BadRequestException("Candidata SAF-T demo: apenas facturas FT/DEMO26 diferidas estão habilitadas");
         validateRascunho(documento);
         documento.setTipoDocumento(tipoDocumentoService.lockConfiguration(documento.getTipoDocumento().getId()));
@@ -420,9 +519,16 @@ public class DocumentoComercialService {
         documento.setMomentoEmissao(OffsetDateTime.now());
         documento.setEmissor(emissor);
 
-        DocumentoComercial saved = documentoRepository.save(documento);
-        pendenteService.criarDeDocumento(saved);
-        financialFtOrigin.originateNewEmission(saved, emissor);
+        DocumentoComercial saved = demoNc ? documentoRepository.saveAndFlush(documento) : documentoRepository.save(documento);
+        if (demoNc) {
+            var referencia=ncReferenceVerifier.getObject().verificarDocumento(saved.getId(),saved.getNumeroDocumentoCompleto());
+            if (!ncOrigem.equals(referencia.documento().documentoId()))
+                throw new ConflictException("Factura assinada da NC não corresponde à origem validada");
+            ncLedger.getObject().registarCredito(saved.getId(),ncOrigem);
+        } else {
+            pendenteService.criarDeDocumento(saved);
+            financialFtOrigin.originateNewEmission(saved, emissor);
+        }
         auditoriaService.registarComo(TipoAuditoriaEvento.DOCUMENTO_EMITIDO, "DOCUMENTO_COMERCIAL", saved.getId(),
                 emissor, ResultadoAuditoria.SUCESSO, saved.getNumeroDocumentoCompleto(), "Documento emitido",
                 "{\"versao\":1,\"estadoAnterior\":\"RASCUNHO\",\"estadoNovo\":\"EMITIDO\",\"numero\":"

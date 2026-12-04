@@ -37,7 +37,7 @@ public class DemoSaftController {
     }
 
     public record ExportResponse(String aviso, String inicio, String fim, int documentos,
-                                 java.math.BigDecimal totalCredit, List<SaftFtExport.Reconciliation> reconciliacao,
+                                 java.math.BigDecimal totalDebit, java.math.BigDecimal totalCredit, List<SaftFtExport.Reconciliation> reconciliacao,
                                  List<SaftFtExport.ReceiptReconciliation> recebimentos,
                                  String xmlBase64) {}
 
@@ -67,14 +67,21 @@ public class DemoSaftController {
                 if (!types.remove("FRE")) throw new SaftFtExport.Refusal("Tipo FR governado indisponível");
                 enabled.put("FRE","FR");
             }
+            if (env.getProperty("fac.demo.nc.enabled",Boolean.class,false)) {
+                if (!types.remove("NC")) throw new SaftFtExport.Refusal("Tipo NC sintético indisponível");
+                enabled.put("NC","NC");
+            }
             var installation=new SaftFtExport.Installation(inicio,fim,LocalDate.now(ZoneId.of("Europe/Lisbon")),ZoneId.of("Europe/Lisbon"),
                     "Global",manifest.path("companyId").asText(),manifest.path("producerTaxId").asText(),manifest.path("productId").asText(),
                     manifest.path("version").asText(),manifest.path("syntheticCertificate").asInt(),enabled,types,false);
             var result=exporter.export(installation,new DemoSaftEvidence(db,mapper,env),this::validateXsd);
             return new ExportResponse("DEMONSTRAÇÃO — XML SINTÉTICO SEM VALIDADE FISCAL",inicio.toString(),fim.toString(),result.count(),
-                    result.totalCredit(),result.reconciliation(),result.receipts(),Base64.getEncoder().encodeToString(result.xml()));
+                    result.totalDebit(),result.totalCredit(),result.reconciliation(),result.receipts(),Base64.getEncoder().encodeToString(result.xml()));
         } catch (SaftFtExport.Refusal ex) { throw ex; }
-        catch (Exception ex) { throw new SaftFtExport.Refusal("Não foi possível comprovar a configuração ou validar o XML da demo"); }
+        catch (Exception ex) {
+            org.slf4j.LoggerFactory.getLogger(DemoSaftController.class).error("Falha na exportação SAF-T de demonstração", ex);
+            throw new SaftFtExport.Refusal("Não foi possível comprovar a configuração ou validar o XML da demo");
+        }
     }
 
     private void validateXsd(byte[] xml) {

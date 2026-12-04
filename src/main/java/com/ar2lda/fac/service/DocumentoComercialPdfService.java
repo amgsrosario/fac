@@ -38,6 +38,9 @@ public class DocumentoComercialPdfService {
     @Value("${fac.demo.enabled:false}")
     private boolean demoEnabled;
 
+    @Value("${fac.demo.nc.enabled:false}")
+    private boolean demoNcEnabled;
+
     @Transactional
     public PdfDocumento gerar(Long id) {
         return gerar(id, true);
@@ -54,6 +57,15 @@ public class DocumentoComercialPdfService {
         if ((documento.estado() != EstadoDocumentoComercial.EMITIDO && documento.estado() != EstadoDocumentoComercial.ANULADO)
                 || documento.numeroDocumento() == null) {
             throw new BadRequestException("Apenas documentos emitidos podem gerar o PDF definitivo");
+        }
+        boolean ncDemo="NC".equals(documento.tipoDocumentoId()) && (demoNcEnabled
+                || "NC26".equals(documento.serie())
+                || com.ar2lda.fac.demo.DemoSignatureSource.isDemoPayload(documento.qrPayload()));
+        if (ncDemo && !referenciaCompleta(impressao.referenciaRectificacao())) {
+            throw new BadRequestException("Nota de crédito sem referência completa à factura original");
+        }
+        if (ncDemo && !referenciasLinhasCompletas(impressao)) {
+            throw new BadRequestException("Nota de crédito sem referência completa às linhas originais");
         }
         validateQrConsolidado(documento);
 
@@ -96,9 +108,12 @@ public class DocumentoComercialPdfService {
     private String buildHtml(DocumentoComercialImpressaoDto impressao) {
         EmitenteFiscalSnapshotDto empresa = impressao.empresa();
         DocumentoComercialDto documento = impressao.documento();
+        var referencias = new java.util.HashMap<Long,Integer>();
+        if (impressao.referenciasLinhas()!=null) for (var referencia:impressao.referenciasLinhas())
+            referencias.put(referencia.linhaNotaId(),referencia.numeroOrigem());
         StringBuilder linhas = new StringBuilder();
         for (LinhaDocumentoComercialDto linha : impressao.linhas()) {
-            linhas.append(renderLinha(linha));
+            linhas.append(renderLinha(linha,referencias.get(linha.id())));
         }
 
         String anulada = documento.estado() == EstadoDocumentoComercial.ANULADO
@@ -224,7 +239,7 @@ public class DocumentoComercialPdfService {
                 esc(documento.clienteNome()), esc(documento.clienteNif()), address(documento.clienteMorada(), documento.clienteMorada1()),
                 esc(joinPostal(documento.clienteCodPostal(), documento.clienteLocalidade())),
                 esc(documento.moedaCodigo()), esc(documento.regimeIvaCodigo()), value(documento.mPagamentoId()), esc(documento.pPagamentoId()),
-                quittance(documento),
+                quittance(documento) + referenciaRectificacao(impressao.referenciaRectificacao()),
                 linhas,
                 money(documento.valorIsento()), money(documento.valorSujeitoReduzida()), money(documento.valorIvaReduzida()),
                 money(documento.valorSujeitoIntermedia()), money(documento.valorIvaIntermedia()), money(documento.valorSujeitoNormal()), money(documento.valorIvaNormal()),
@@ -236,6 +251,18 @@ public class DocumentoComercialPdfService {
                 fiscal(documento.atcud(), documento.qrPayload()),
                 footer(empresa, documento)
         );
+    }
+
+    private boolean referenciaCompleta(DocumentoComercialImpressaoDto.ReferenciaRectificacao ref) {
+        return ref != null && ref.documentoId() > 0 && hasText(ref.numero()) && ref.data() != null && hasText(ref.motivo());
+    }
+
+    private String referenciaRectificacao(DocumentoComercialImpressaoDto.ReferenciaRectificacao ref) {
+        if (ref == null) return "";
+        if (!referenciaCompleta(ref)) throw new BadRequestException("Referência de rectificação incompleta");
+        return "<div class=\"box\"><div class=\"section-title\">Documento rectificado</div>"
+                + "Factura: " + esc(ref.numero()) + "<br />Data: " + date(ref.data())
+                + "<br />Motivo: " + esc(ref.motivo()) + "</div>";
     }
 
     private String demoLabel(String payload) {
@@ -269,7 +296,18 @@ public class DocumentoComercialPdfService {
         return "<br />" + (label == null ? "" : esc(label) + " ") + esc(value);
     }
 
-    private String renderLinha(LinhaDocumentoComercialDto linha) {
+    private boolean referenciasLinhasCompletas(DocumentoComercialImpressaoDto impressao) {
+        if (impressao.referenciasLinhas()==null) return false;
+        var comerciais=impressao.linhas().stream().filter(l->l.tipoLinha()==TipoLinhaDocumento.COMERCIAL)
+                .map(LinhaDocumentoComercialDto::id).collect(java.util.stream.Collectors.toSet());
+        var referencias=impressao.referenciasLinhas();
+        return !comerciais.isEmpty() && !comerciais.contains(null) && referencias.size()==comerciais.size()
+                && referencias.stream().allMatch(r->r.linhaOrigemId()>0 && r.numeroOrigem()>0)
+                && referencias.stream().map(DocumentoComercialImpressaoDto.ReferenciaLinha::linhaNotaId)
+                    .collect(java.util.stream.Collectors.toSet()).equals(comerciais);
+    }
+
+    private String renderLinha(LinhaDocumentoComercialDto linha,Integer numeroOrigem) {
         if (linha.tipoLinha() == TipoLinhaDocumento.TEXTO) {
             return "<tr class=\"text-row\">"
                     + td(String.valueOf(linha.numeroLinha()), "center text-number")
@@ -285,7 +323,8 @@ public class DocumentoComercialPdfService {
                 + td(money(linha.valorDesconto()), "number")
                 + td(decimal(linha.percentagemIva(), 2) + "%", "number")
                 + td(money(linha.valorLinha()), "number")
-                + "</tr>" + fiscalLinha(linha);
+                + "</tr>" + (numeroOrigem==null ? "" : "<tr><td colspan=\"8\" class=\"muted\">Linha da factura original: "
+                        + numeroOrigem + "</td></tr>") + fiscalLinha(linha);
     }
 
     private String fiscalLinha(LinhaDocumentoComercialDto linha) {
