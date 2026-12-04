@@ -1,3 +1,35 @@
+-- A V39 experimental existente só pode ser reutilizada quando todas as
+-- colunas, restrições validadas, índices, funções e triggers activos forem
+-- exactamente os da implementação revista. A ausência parcial, ou qualquer
+-- divergência, bloqueia a migração sem modificar dados nem guardas.
+DO $v40_migration$
+DECLARE fingerprint text; object_count integer; existing_objects boolean;
+BEGIN
+    SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relname LIKE 'nc\_%' ESCAPE '\')
+        OR EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                    WHERE n.nspname='public' AND p.proname LIKE 'nc\_%' ESCAPE '\')
+        OR EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                    JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
+                    AND NOT t.tgisinternal AND t.tgname LIKE 'nc\_%' ESCAPE '\')
+        INTO existing_objects;
+    IF existing_objects THEN
+WITH objects AS (
+ SELECT 'col|'||c.relname||'|'||a.attnum||'|'||a.attname||'|'||format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull||'|'||coalesce(pg_get_expr(d.adbin,d.adrelid),'')||'|'||a.attidentity::text AS def
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
+ WHERE n.nspname='public' AND c.relkind='r' AND (c.relname LIKE 'nc\_%' ESCAPE '\' OR c.relname IN ('demo_saft_signature_evidence','demo_saft_receipt_evidence'))
+ UNION ALL SELECT 'constraint|'||c.relname||'|'||x.conname||'|'||pg_get_constraintdef(x.oid,true)||'|'||x.convalidated FROM pg_constraint x JOIN pg_class c ON c.oid=x.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND (c.relname LIKE 'nc\_%' ESCAPE '\' OR c.relname IN ('demo_saft_signature_evidence','demo_saft_receipt_evidence'))
+ UNION ALL SELECT 'index|'||c.relname||'|'||i.relname||'|'||pg_get_indexdef(i.oid)||'|'||x.indisvalid||'|'||x.indisready FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND (c.relname LIKE 'nc\_%' ESCAPE '\' OR c.relname IN ('demo_saft_signature_evidence','demo_saft_receipt_evidence'))
+ UNION ALL SELECT 'function|'||p.proname||'|'||pg_get_functiondef(p.oid)||'|'||p.provolatile::text||'|'||p.prosecdef||'|'||coalesce(p.proconfig::text,'') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND (p.proname LIKE 'nc\_%' ESCAPE '\' OR p.proname LIKE 'demo_saft_receipt\_%' ESCAPE '\' OR p.proname IN ('demo_saft_evidence_during_emission','demo_saft_evidence_at_commit','demo_saft_evidence_immutable'))
+ UNION ALL SELECT 'trigger|'||c.relname||'|'||t.tgname||'|'||pg_get_triggerdef(t.oid,true)||'|'||t.tgenabled::text FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND NOT t.tgisinternal AND (t.tgname LIKE 'nc\_%' ESCAPE '\' OR (c.relname LIKE 'nc\_%' ESCAPE '\' OR c.relname IN ('demo_saft_signature_evidence','demo_saft_receipt_evidence')))
+) SELECT md5(string_agg(def,E'\n' ORDER BY def)),count(*) INTO fingerprint, object_count FROM objects;
+
+        IF object_count <> 157 OR fingerprint <> '345e466cc3d28418a72373c451691e5a' THEN
+            RAISE EXCEPTION 'V40: esquema experimental de notas de crédito incompatível ou incompleto (objectos %, assinatura %); actualização interrompida', object_count, fingerprint;
+        END IF;
+        RAISE NOTICE 'V40: esquema experimental confirmado; dados e guardas preservados';
+    ELSE
+        EXECUTE $v40_schema$
 CREATE TABLE nc_referencia (
     documento_nc_id bigint PRIMARY KEY REFERENCES documento_comercial(id),
     documento_origem_id bigint NOT NULL REFERENCES documento_comercial(id),
@@ -411,3 +443,7 @@ BEGIN
 END $$;
 CREATE TRIGGER nc_emitida_imutavel BEFORE UPDATE ON documento_comercial
     FOR EACH ROW EXECUTE FUNCTION nc_emitida_imutavel();
+
+$v40_schema$;
+    END IF;
+END $v40_migration$;

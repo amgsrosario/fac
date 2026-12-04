@@ -15,6 +15,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import jakarta.persistence.EntityManager;
@@ -36,6 +39,7 @@ public class DemoScenarioService {
     private final AuditoriaService auditoriaService;
     private final DemoScenarioCheckService checkService;
     private final EntityManager entityManager;
+    private final PlatformTransactionManager transactionManager;
 
     @Value("${fac.demo.password-admin:}") private String adminPassword;
     @Value("${fac.demo.password-operador:}") private String operadorPassword;
@@ -44,13 +48,38 @@ public class DemoScenarioService {
     @Value("${fac.demo.reset-authorized:false}") private boolean resetAuthorized;
     @Value("${fac.demo.saft.synthetic-catalog:false}") private boolean syntheticSaftCatalog;
     @Value("${fac.demo.fr.enabled:false}") private boolean syntheticFr;
+    @Value("${fac.demo.nc.enabled:false}") private boolean syntheticNc;
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public DemoScenarioCheckService.DemoCheckReport seedAndValidate() {
+        var transactions = new TransactionTemplate(transactionManager);
+        try {
+            Long cancellationId = transactions.execute(status -> seed());
+            return transactions.execute(status -> {
+                if (cancellationId != null) {
+                    Long expectedId = pendingSeedCancellation();
+                    if (!cancellationId.equals(expectedId)) {
+                        throw new IllegalStateException("Retoma demo recusada: identificação da factura a anular alterou-se");
+                    }
+                    authenticateDemoAdmin();
+                    documentoService.anular(cancellationId, new AnularDocumentoRequest("Documento emitido por duplicacao operacional"));
+                    entityManager.flush();
+                }
+                return checkService.validate();
+            });
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private Long seed() {
         String actualDatabase = new JdbcTemplate(dataSource).queryForObject("select current_database()", String.class);
         DemoResetSafety.validate(actualDatabase, expectedDatabase, resetAuthorized);
         requirePasswords();
-        if (utilizadorRepository.existsById("admin.demo")) return checkService.validate();
+        if (syntheticNc && !syntheticSaftCatalog) {
+            throw new IllegalStateException("A nota de crédito demo exige o catálogo SAF-T sintético");
+        }
+        if (utilizadorRepository.existsById("admin.demo")) return pendingSeedCancellation();
         if (syntheticSaftCatalog) {
             var jdbc=new JdbcTemplate(dataSource);
             String definition="""
@@ -81,6 +110,17 @@ public class DemoScenarioService {
             jdbc.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FRE','FR26','Serie FR exclusivamente sintetica',0,'DEMO-FRE','2026-01-01')");
             jdbc.update("insert into mpagamento(id,nome) values('CCD','Cartão de crédito (demo)')");
         }
+        if (syntheticSaftCatalog && syntheticNc) {
+            var jdbc = new JdbcTemplate(dataSource);
+            jdbc.update("""
+                insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,liquidacao_imediata,codigo_fiscal)
+                values('NC','Nota de credito sintetica',2,1,2,false,'NC')
+                """);
+            jdbc.update("""
+                insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at)
+                values('NC','NC26','Serie NC sintetica',0,'DEMO-NC','2026-01-01')
+                """);
+        }
         utilizadorRepository.deleteById("DEMO");
         saveUser("admin.demo", "Administrador Demo", "admin@fac.demo", adminPassword, PapelUtilizador.ADMINISTRADOR);
         saveUser("operador.demo", "Operador Demo", "operador@fac.demo", operadorPassword, PapelUtilizador.OPERADOR);
@@ -91,30 +131,64 @@ public class DemoScenarioService {
                 ResultadoAuditoria.SUCESSO, admin.getCodigo(), "Entrada no ambiente de demonstracao",
                 "{\"versao\":1,\"origem\":\"cenario-demo\"}");
 
+        authenticateDemoAdmin();
+        var d1 = emitir(1104L, "AZ075", 10, "Fatura para extrato");
+        var parcial = emitir(1104L, "AZ5L", 4, "Documento parcialmente pago");
+        pagar(parcial.id(), new BigDecimal("50.00"));
+        var total = emitir(1101L, "CABAZ", 3, "Documento totalmente pago");
+        pagar(total.id(), total.valorTotal());
+        var anulado = emitir(1105L, "VTRES", 6, "Documento destinado a anulacao");
+        emitir(1102L, "TRNAC", 2, "Documento para cliente de Evora");
+        var multi = criar(1103L, "AZ075", 1, "Documento multipagina para validacao MD 15");
+        for (int i = 0; i < 34; i++) linhaService.create(multi.id(), line(i % 2 == 0 ? "VTRES" : "VBREG", BigDecimal.ONE));
+        documentoService.emitir(multi.id(), new DocumentoComercialEmitirDto("admin.demo"));
+        Utilizador operador = utilizadorRepository.findById("operador.demo").orElseThrow();
+        auditoriaService.registarComo(TipoAuditoriaEvento.TENTATIVA_ANULACAO_NEGADA,
+                "DOCUMENTO_COMERCIAL", d1.id(), operador, ResultadoAuditoria.FALHA,
+                d1.numeroDocumentoCompleto(), "Operacao recusada por permissao funcional",
+                "{\"versao\":1,\"permissao\":\"DOCUMENTO_ANULAR\",\"demoSeedCancellationId\":" + anulado.id() + "}");
+        entityManager.flush();
+        // A prova de assinatura é verificada no commit da emissão; só depois se anula.
+        return anulado.id();
+    }
+
+    private void authenticateDemoAdmin() {
         var authorities = PapelUtilizador.ADMINISTRADOR.permissoes().stream().map(p -> new SimpleGrantedAuthority(p.name())).toList();
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("admin.demo", "N/A", authorities));
-        try {
-            var d1 = emitir(1104L, "AZ075", 10, "Fatura para extrato");
-            var parcial = emitir(1104L, "AZ5L", 4, "Documento parcialmente pago");
-            pagar(parcial.id(), new BigDecimal("50.00"));
-            var total = emitir(1101L, "CABAZ", 3, "Documento totalmente pago");
-            pagar(total.id(), total.valorTotal());
-            var anulado = emitir(1105L, "VTRES", 6, "Documento destinado a anulacao");
-            documentoService.anular(anulado.id(), new AnularDocumentoRequest("Documento emitido por duplicacao operacional"));
-            emitir(1102L, "TRNAC", 2, "Documento para cliente de Evora");
-            var multi = criar(1103L, "AZ075", 1, "Documento multipagina para validacao MD 15");
-            for (int i = 0; i < 34; i++) linhaService.create(multi.id(), line(i % 2 == 0 ? "VTRES" : "VBREG", BigDecimal.ONE));
-            documentoService.emitir(multi.id(), new DocumentoComercialEmitirDto("admin.demo"));
-            Utilizador operador = utilizadorRepository.findById("operador.demo").orElseThrow();
-            auditoriaService.registarComo(TipoAuditoriaEvento.TENTATIVA_ANULACAO_NEGADA,
-                    "DOCUMENTO_COMERCIAL", d1.id(), operador, ResultadoAuditoria.FALHA,
-                    d1.numeroDocumentoCompleto(), "Operacao recusada por permissao funcional",
-                    "{\"versao\":1,\"permissao\":\"DOCUMENTO_ANULAR\"}");
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
-        entityManager.flush();
-        return checkService.validate();
+    }
+
+    /** Retoma apenas a anulação identificada na auditoria imutável do próprio seed. */
+    private Long pendingSeedCancellation() {
+        return pendingSeedCancellation(new JdbcTemplate(dataSource));
+    }
+
+    static Long pendingSeedCancellation(JdbcTemplate jdbc) {
+        var markers = jdbc.queryForList("""
+            select dados_essenciais::jsonb ->> 'demoSeedCancellationId'
+              from auditoria_evento
+             where tipo_evento='TENTATIVA_ANULACAO_NEGADA' and utilizador_id='operador.demo'
+               and dados_essenciais like '%"demoSeedCancellationId"%'
+            """, String.class);
+        if (markers.isEmpty()) return null; // Bases anteriores são apenas validadas, nunca modificadas.
+        if (markers.size() != 1 || markers.get(0) == null || !markers.get(0).matches("[1-9][0-9]{0,18}"))
+            throw new IllegalStateException("Retoma demo recusada: marcador de anulação ausente ou ambíguo");
+        final long id;
+        try { id = Long.parseLong(markers.get(0)); }
+        catch (NumberFormatException e) { throw new IllegalStateException("Retoma demo recusada: identificador inválido", e); }
+        var states = jdbc.queryForList("""
+            select estado from documento_comercial
+             where id=? and id_tipo_documento='FT' and serie='DEMO26' and numero_documento=4
+               and numero_documento_completo='FT DEMO26/4' and id_cliente=1105
+               and observacoes='Documento destinado a anulacao'
+            """, String.class, id);
+        if (states.size() != 1) throw new IllegalStateException("Retoma demo recusada: factura de destino não coincide com o marcador");
+        if ("ANULADO".equals(states.get(0))) return null;
+        if (!"EMITIDO".equals(states.get(0))) throw new IllegalStateException("Retoma demo recusada: estado da factura incompatível");
+        Long count = jdbc.queryForObject("select count(*) from documento_comercial", Long.class);
+        Long voided = jdbc.queryForObject("select count(*) from documento_comercial where estado='ANULADO'", Long.class);
+        if (!Long.valueOf(6).equals(count) || !Long.valueOf(0).equals(voided))
+            throw new IllegalStateException("Retoma demo recusada: cenário contém documentos adicionais ou anulações");
+        return id;
     }
 
     private DocumentoComercialDto emitir(long cliente, String artigo, int quantidade, String obs) {
