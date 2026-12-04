@@ -229,3 +229,21 @@ estendido para considerar os movimentos de crédito comprovados na sequência de
 saldos; a integridade dos movimentos depende dos controlos imutáveis do ledger
 experimental, não da assinatura da NC. A validação fiscal e a revisão final
 continuam necessárias.
+
+Conferência da Administração na candidata 18312: o PDF e o SAF-T de 1 a
+30/11/2026 coincidem para a NC NC26/7. Ambos referem a FT DEMO26/4 e mostram
+base de 10,00 €, IVA de 2,30 € e total de 12,30 €. Esta conferência humana
+complementa a validação independente do XML e não altera o âmbito demonstrativo.
+
+Prova de descarga directa: com o código funcional desta alteração e a guarda
+sintética autorizada apenas na variante de demonstração `474a521`, o navegador
+com perfil administrador descarregou, com um clique e sem abrir outro
+separador, `NC-NC26-7.pdf` e `FT-DEMO26-4.pdf`. A listagem identificou a NC
+como «Nota de crédito». O PDF da NC tem duas páginas: ambas contêm o título e o
+aviso de demonstração; identifica a FT DEMO26/4 e apresenta base 10,00 €, IVA
+2,30 € e total 12,30 €. SHA-256 dos ficheiros descarregados: NC
+`a5b4a5446e6babc375cf9f11eea88188e0aa05404204ee0afec5e55084575717`, FT
+`09be5a68c464014842c50ca45efc3ba33765793d002d40a3890cfde03a974899`.
+As capturas e os PDFs ficam no ThinkPad em `ordem19-pdf-evidencias/`, fora do
+repositório. O teste multipágina do gerador verifica também o aviso e o título
+em cada página. Esta prova não modifica o PR #91.

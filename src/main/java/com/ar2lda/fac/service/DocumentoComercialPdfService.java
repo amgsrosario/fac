@@ -229,12 +229,12 @@ public class DocumentoComercialPdfService {
                 </body></html>
                 """.formatted(
                 demoLabel(documento.qrPayload()), atcudLabel(documento.atcud()),
-                esc(empresa.nome()), esc(empresa.nif()), esc(documento.fiscalProjection()==null?documento.tipoDocumentoDescricao():documento.fiscalProjection().documentLabel()),
+                esc(empresa.nome()), esc(empresa.nif()), esc(documentTitle(documento)),
                 esc(displayNumber(documento)), date(documento.dataEmissao()),
                 esc(documento.clienteNome()), esc(documento.clienteNif()), atcudLabel(documento.atcud()),
                 anulada,
                 logo(empresa), companyHeader(empresa),
-                esc(documento.fiscalProjection()==null?documento.tipoDocumentoDescricao():documento.fiscalProjection().documentLabel()), esc(displayNumber(documento)),
+                esc(documentTitle(documento)), esc(displayNumber(documento)),
                 date(documento.dataEmissao()), date(documento.dataVencimento()), serviceDate(documento),
                 esc(documento.clienteNome()), esc(documento.clienteNif()), address(documento.clienteMorada(), documento.clienteMorada1()),
                 esc(joinPostal(documento.clienteCodPostal(), documento.clienteLocalidade())),
@@ -251,6 +251,11 @@ public class DocumentoComercialPdfService {
                 fiscal(documento.atcud(), documento.qrPayload()),
                 footer(empresa, documento)
         );
+    }
+
+    private String documentTitle(DocumentoComercialDto documento) {
+        if ("NC".equals(documento.tipoDocumentoId())) return "Nota de crédito";
+        return documento.fiscalProjection()==null ? documento.tipoDocumentoDescricao() : documento.fiscalProjection().documentLabel();
     }
 
     private boolean referenciaCompleta(DocumentoComercialImpressaoDto.ReferenciaRectificacao ref) {

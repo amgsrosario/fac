@@ -5,6 +5,7 @@ import { KeyboardEvent, MouseEvent, useEffect, useMemo, useRef, useState } from 
 import { InputNumber, InputNumberValueChangeEvent } from "primereact/inputnumber";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiFetch, getAuthSession, hasPermission, AuthSession } from "../../../api";
+import { downloadDocumentPdf } from "../../../downloadDocumentPdf";
 import { DesktopShell, EntityLookupColumn, EntityLookupDialog, EntityLookupField, EntityLookupSearchField, FacButton, FacInputText, FacMessage, FacSelect, MobileShell, ResponsiveSlot, useFacToast } from "../../fac";
 import { CommercialSidebar } from "../shared";
 import { lookupSelected } from "../../../lookups/useRemoteLookup";
@@ -835,12 +836,9 @@ export default function DraftDocumentEditor({ currentUser, embedded = false, onL
   async function openPdf() {
     if (!documento || !canPdf) return;
     try {
-      const response = await apiFetch(`/api/documentos-comerciais/${documento.id}/pdf`);
-      if (!response.ok) throw new Error(await responseError(response));
-      const blob = await response.blob();
-      window.open(URL.createObjectURL(blob), "_blank", "noopener,noreferrer");
+      await downloadDocumentPdf(documento.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível abrir o PDF.");
+      setError(err instanceof Error ? err.message : "Não foi possível descarregar o PDF.");
     }
   }
 
