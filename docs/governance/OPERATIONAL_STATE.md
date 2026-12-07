@@ -1,5 +1,14 @@
 # TUULI AIR — Estado Operacional
 
+## Ordem 21 — fecho demonstrativo
+
+A base integrada é `363a1a4` e a variante sintética ensaiada é `ae8870d`.
+A candidata 18352 reuniu FT, NC, recibos e FR no SAF-T validado pelo XSD;
+a prova tem os limites e decisões pendentes descritos no
+[registo da Ordem 21](../planning/ordem21/FECHO.md). O PR #92 e as decisões
+sobre assinatura produtiva, certificação e activação comercial são autónomos.
+O legado mantém a autoridade e o ponto 6 da Fatia 1d continua em aberto.
+
 ## Ordem 20 — fecho demonstrativo
 
 A Administração aceitou a instalação e a actualização sintéticas, a retoma no
