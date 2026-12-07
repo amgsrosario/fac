@@ -1,5 +1,14 @@
 # TUULI AIR — Memória Institucional
 
+## Ordem 20 — instalação e actualização demonstrativas
+
+A Administração aceitou a prova sintética da instalação de raiz, actualização
+da cópia experimental V39, retoma na falha ensaiada e nota de crédito pela
+interface. O [PR #93](https://github.com/amgsrosario/fac/pull/93) foi integrado
+em `c92efe97`; a autorização de cluster permaneceu na variante demo. O legado
+mantém a autoridade operacional e o ponto 6 da Fatia 1d continua em aberto.
+[Evidências e limites](../planning/ordem20/FECHO.md).
+
 ## Ordem 16 — continuidade financeira no legado
 
 Ensaio sintético de recebimento parcial, liquidação final e anulação demonstrado

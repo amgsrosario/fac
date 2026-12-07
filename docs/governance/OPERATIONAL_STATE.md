@@ -1,5 +1,13 @@
 # TUULI AIR — Estado Operacional
 
+## Ordem 20 — fecho demonstrativo
+
+A Administração aceitou a instalação e a actualização sintéticas, a retoma no
+cenário de falha ensaiado e a nota de crédito pela interface. O PR #93 foi
+integrado em `c92efe97`. A prova decorreu na candidata 18352; a disponibilidade
+após reinício não foi confirmada. O legado mantém a autoridade operacional e o
+ponto 6 da Fatia 1d continua em aberto. [Provas e limites](../planning/ordem20/FECHO.md).
+
 ## Ordem 16 — ensaio financeiro legado
 
 Na candidata sintética 18212, a FT DEMO26/11 foi liquidada em dois recibos;
