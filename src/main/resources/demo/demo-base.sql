@@ -61,7 +61,7 @@ on conflict (id) do update set nome = excluded.nome;
 
 -- Referências mínimas usadas pelo cenário, conferidas em
 -- data/reference/codigos_postais_portugal.csv. Não inferir nem substituir históricos.
-insert into codpostal (id,nome) values ('7000-000','Évora'),('3750-099','Águeda')
+insert into codpostal (id,nome) values ('7000-000','Évora'),('3750-099','Águeda'),('1050-000','Lisboa')
 on conflict (id) do nothing;
 
 -- Empresa proprietaria
@@ -94,56 +94,32 @@ insert into empresa (
 )
 values (
     1,
-    'Alentejo Sabores, Lda.',
+    'Meridiana Demo, Lda.',
     '599000007',
-    'Avenida das Oliveiras, 14',
+    'Avenida da República, Edifício Meridiana',
     null,
-    '7000-000',
-    'Evora Demo',
+    '1050-000',
+    'Lisboa',
     'PT',
     null,
-    0.00,
-    'Conservatoria do Registo Comercial de Agueda',
-    '62010',
-    'Comercio de produtos alimentares e bebidas',
-    'geral@alentejo-sabores.demo',
-    'https://alentejo-sabores.demo',
-    'Alentejo Sabores',
-    '+351 266 000 001',
-    'PT50000201231234567890154',
-    'CGDIPTPL',
+    25000.00,
+    'Registo Comercial de Lisboa',
+    '46390',
+    'Distribuição e comércio de produtos alimentares e bebidas',
+    'geral@meridiana.demo',
+    null,
+    'Meridiana Demo',
+    null,
+    null,
+    null,
     'Documento emitido por sistema de faturacao FAC Demo Partner Edition.',
-    'Empresa ficticia para demonstracao comercial.',
+    'Empresa fictícia para demonstração comercial. CAE secundário 47112; clientes: empresas e particulares.',
     'Obrigado pela preferencia.',
-    decode('FFD8FFE000104A46494600010101006000600000FFDB0043000302020302020303030304030304050805050404050A070706080C0A0C0C0B0A0B0B0D0E12100D0E110E0B0B1016101113141515150C0F171816141812141514FFDB00430103040405040509050509140D0B0D1414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414FFC00011080010002003012200021101031101FFC4001F0000010501010101010100000000000000000102030405060708090A0BFFC400B5100002010303020403050504040000017D01020300041105122131410613516107227114328191A1082342B1C11552D1F02433627282090A161718191A25262728292A3435363738393A434445464748494A535455565758595A636465666768696A737475767778797A838485868788898A92939495969798999AA2A3A4A5A6A7A8A9AAB2B3B4B5B6B7B8B9BAC2C3C4C5C6C7C8C9CAD2D3D4D5D6D7D8D9DAE1E2E3E4E5E6E7E8E9EAF1F2F3F4F5F6F7F8F9FAFFC4001F0100030101010101010101010000000000000102030405060708090A0BFFC400B51100020102040403040705040400010277000102031104052131061241510761711322328108144291A1B1C109233352F0156272D10A162434E125F11718191A262728292A35363738393A434445464748494A535455565758595A636465666768696A737475767778797A82838485868788898A92939495969798999AA2A3A4A5A6A7A8A9AAB2B3B4B5B6B7B8B9BAC2C3C4C5C6C7C8C9CAD2D3D4D5D6D7D8D9DAE2E3E4E5E6E7E8E9EAF2F3F4F5F6F7F8F9FAFFDA000C03010002110311003F00D7FD933F64CF087C78F873A8EBFAFEA3ADD9DE5B6AB258A269B3C2919458617048789CEECC8DDF18038AF6BFF8770FC35FFA0E78AFFF0002EDBFF91EBC53F64CFDACFC21F01FE1CEA3A06BFA76B7797973AAC97C8FA6C10BC611A1850025E543BB31B76C608E6BDAFF00E1E3DF0D7FE807E2BFFC04B6FF00E48AF39DEFA1F3984FECDF610F6B6E6B6A1FF0EE1F86BFF41CF15FFE05DB7FF23D78A7ED67FB267843E03FC39D3B5FD0351D6EF2F2E7558EC5D3529E178C2343339202448776635EF8C13C57B5FF00C3C7BE1AFF00D00FC57FF8096DFF00C915E29FB59FED67E10F8F1F0E74ED0340D3B5BB3BCB6D563BE77D4A0852328B0CC840292B9DD9917B6300F349735C317FD9BEC27EC6DCD6D0FFD9','hex'),
-    'image/jpeg',
-    'alentejo-sabores-demo.jpg'
+    null,
+    null,
+    null
 )
-on conflict (id) do update set
-    nome = excluded.nome,
-    nif = excluded.nif,
-    morada = excluded.morada,
-    morada1 = excluded.morada1,
-    id_codpostal = excluded.id_codpostal,
-    localidade = excluded.localidade,
-    id_pais = excluded.id_pais,
-    id_freguesia = excluded.id_freguesia,
-    capital_social = excluded.capital_social,
-    matricula_registo_comercial = excluded.matricula_registo_comercial,
-    cae = excluded.cae,
-    descricao_cae = excluded.descricao_cae,
-    email = excluded.email,
-    web = excluded.web,
-    nome_comercial = excluded.nome_comercial,
-    telefone = excluded.telefone,
-    iban = excluded.iban,
-    bic_swift = excluded.bic_swift,
-    texto_rodape = excluded.texto_rodape,
-    observacoes_legais = excluded.observacoes_legais,
-    observacoes_comerciais_default = excluded.observacoes_comerciais_default,
-    logo = excluded.logo,
-    logo_media_type = excluded.logo_media_type,
-    logo_nome_interno = excluded.logo_nome_interno;
+on conflict (id) do nothing;
 
 insert into parametros_aplicacao (id, atraso_carga_minutos, decimais_quantidade, decimais_valor)
 values (1, 10, 3, 2)
@@ -356,19 +332,19 @@ on conflict (id) do update set
     inativo = excluded.inativo,
     observacoes = excluded.observacoes;
 
-update armazem set nome='Armazem Alentejo Sabores', morada='Avenida das Oliveiras, 14', id_codpostal='7000-000', localidade='Evora Demo' where id='001';
+update armazem set nome='Armazém Meridiana Demo', morada='Avenida da República, Edifício Meridiana', id_codpostal='1050-000', localidade='Lisboa' where id='001';
 
 insert into familia (id, descricao) values (1002,'Azeites'),(1003,'Vinhos'),(1004,'Cabazes e servicos') on conflict (id) do update set descricao=excluded.descricao;
 insert into artigo (codigo,abreviatura,codigo_identificacao,descricao,tipo_artigo,unidade,id_familia,peso,id_iva_compra,id_iva_venda,pvp,inativo,retencao,observacoes) values
-('AZ075','AZ075',null,'Azeite Virgem Extra 0,75 L','ARTIGO','UN',1002,0.750,'INTERMEDIA','INTERMEDIA',12.500000,false,false,'Produto ficticio de demonstracao'),
-('AZ5L','AZ5L',null,'Azeite Virgem Extra 5 L','ARTIGO','UN',1002,5.000,'INTERMEDIA','INTERMEDIA',54.900000,false,false,'Produto ficticio de demonstracao'),
-('VTRES','VTRES',null,'Vinho Tinto Reserva','ARTIGO','UN',1003,0.750,'NORMAL','NORMAL',18.900000,false,false,'Produto ficticio de demonstracao'),
-('VBREG','VBREG',null,'Vinho Branco Regional','ARTIGO','UN',1003,0.750,'NORMAL','NORMAL',11.900000,false,false,'Produto ficticio de demonstracao'),
-('CABAZ','CABAZ',null,'Caixa Presente Alentejana','ARTIGO','UN',1004,2.000,'NORMAL','NORMAL',39.900000,false,false,'Produto ficticio de demonstracao'),
-('PREPCAB','PREP',null,'Servico de Preparacao de Cabaz','SERVICO','UN',1004,0.000,'NORMAL','NORMAL',7.500000,false,false,'Servico ficticio de demonstracao'),
-('TRNAC','TRNAC',null,'Transporte Nacional','SERVICO','UN',1004,0.000,'NORMAL','NORMAL',15.000000,false,false,'Servico ficticio de demonstracao'),
-('TRINT','TRINT',null,'Transporte Intracomunitario','SERVICO','UN',1004,0.000,'NORMAL','NORMAL',35.000000,false,false,'Tratado com a regra IVA atualmente suportada pelo FAC')
-on conflict (codigo) do update set descricao=excluded.descricao,tipo_artigo=excluded.tipo_artigo,pvp=excluded.pvp,id_iva_venda=excluded.id_iva_venda,inativo=false;
+('AZ075','AZ075',null,'Azeite Virgem Extra 0,75 L','ARTIGO','UN',1002,0.750,'REDUZIDA','REDUZIDA',12.500000,false,false,'Azeite virgem extra: taxa reduzida no Continente.'),
+('AZ5L','AZ5L',null,'Azeite Virgem Extra 5 L','ARTIGO','UN',1002,5.000,'REDUZIDA','REDUZIDA',54.900000,false,false,'Azeite virgem extra: taxa reduzida no Continente.'),
+('VTRES','VTRES',null,'Vinho Tinto Reserva','ARTIGO','UN',1003,0.750,'INTERMEDIA','INTERMEDIA',18.900000,false,false,'Vinho comum tranquilo, sem gás e não fortificado; taxa intermédia no Continente.'),
+('VBREG','VBREG',null,'Vinho Branco Regional','ARTIGO','UN',1003,0.750,'INTERMEDIA','INTERMEDIA',11.900000,false,false,'Vinho comum tranquilo, sem gás e não fortificado; taxa intermédia no Continente.'),
+('CABAZ','CABAZ',null,'Caixa Presente Alentejana','ARTIGO','UN',1004,2.000,'INTERMEDIA','INTERMEDIA',39.900000,false,false,'Cabaz de bens a 6% e 13%; embalagem de valor muito reduzido. Taxa do conjunto: 13%.'),
+('PREPCAB','PREP',null,'Servico de Preparacao de Cabaz','SERVICO','UN',1004,0.000,'NORMAL','NORMAL',7.500000,false,false,'Serviço autónomo de preparação de cabaz, tributado no Continente.'),
+('TRNAC','TRNAC',null,'Transporte Nacional','SERVICO','UN',1004,0.000,'NORMAL','NORMAL',15.000000,false,false,'Serviço autónomo de transporte nacional de bens, tributado no Continente.'),
+('TRINT','TRINT',null,'Transporte Intracomunitario','SERVICO','UN',1004,0.000,'NORMAL','NORMAL',35.000000,true,false,'Inactivo: transporte intracomunitário B2B requer validação fiscal e suporte específico')
+on conflict (codigo) do update set descricao=excluded.descricao,tipo_artigo=excluded.tipo_artigo,pvp=excluded.pvp,id_iva_venda=excluded.id_iva_venda,inativo=excluded.inativo;
 
 insert into cliente (id,nome,morada,morada1,localidade,id_codpostal,id_pais,nif,id_moeda,tel,tm,email,email1,id_mpagamento,id_ppagamento,id_riva,tspiva,iban,retencao,id_transporte,inativo,observacoes) values
 (1101,'Mercearia Campo Dourado, Lda.','Rua do Mercado Demo, 8',null,'Evora Demo','7000-000','PT','599100011','EUR',null,null,'compras@campo-dourado.demo',null,'TFB','P30','CON',null,null,false,'001',false,'Cliente empresarial nacional ficticio'),

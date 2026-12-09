@@ -41,7 +41,7 @@ public class DemoScenarioCheckService {
             return DemoCheckReport.empty(database, demoProfile, problems);
         }
 
-        long company = scalar(jdbc, "select count(*) from empresa where id=1 and nome='Alentejo Sabores, Lda.'");
+        long company = scalar(jdbc, "select count(*) from empresa where id=1 and nome in ('Alentejo Sabores, Lda.', 'Meridiana Demo, Lda.')");
         long users = scalar(jdbc, "select count(*) from utilizador where (codigo,papel) in (('admin.demo','ADMINISTRADOR'),('operador.demo','OPERADOR'),('consulta.demo','CONSULTA'))");
         long clients = scalar(jdbc, "select count(*) from cliente");
         long articles = scalar(jdbc, "select count(*) from artigo");
