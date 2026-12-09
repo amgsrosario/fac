@@ -18,7 +18,8 @@ public class DemoScenarioRunner implements ApplicationRunner {
 
     @Override public void run(ApplicationArguments args) {
         var result = service.seedAndValidate();
-        System.out.println("FAC_DEMO_READY " + result);
+        if (result.complete()) System.out.println("FAC_DEMO_READY " + result);
+        else System.out.println("FAC_DEMO_EXISTENTE_PRESERVADA: cenário inicial não foi revalidado");
         if (context.getEnvironment().getProperty("fac.demo.exit-after-seed", Boolean.class, false)) context.close();
     }
 }

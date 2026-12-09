@@ -49,12 +49,36 @@ public class DemoScenarioService {
     @Value("${fac.demo.saft.synthetic-catalog:false}") private boolean syntheticSaftCatalog;
     @Value("${fac.demo.fr.enabled:false}") private boolean syntheticFr;
     @Value("${fac.demo.nc.enabled:false}") private boolean syntheticNc;
+    @Value("${fac.demo.master-only:false}") private boolean masterOnly;
+    @Value("${fac.demo.resume-interrupted-seed:false}") private boolean resumeInterruptedSeed;
 
     @Transactional(propagation = Propagation.NEVER)
     public DemoScenarioCheckService.DemoCheckReport seedAndValidate() {
         var transactions = new TransactionTemplate(transactionManager);
         try {
+            if (!masterOnly && utilizadorRepository.existsById("admin.demo")) {
+                String database = new JdbcTemplate(dataSource).queryForObject("select current_database()", String.class);
+                DemoResetSafety.validate(database, expectedDatabase, resetAuthorized);
+                requirePasswords();
+                if (!resumeInterruptedSeed || pendingSeedCancellation() == null) {
+                    return DemoScenarioCheckService.DemoCheckReport.empty(database, true,
+                            java.util.List.of("Instalação existente preservada; cenário inicial não foi revalidado"));
+                }
+            }
             Long cancellationId = transactions.execute(status -> seed());
+            if (masterOnly) return transactions.execute(status -> {
+                var jdbc = new JdbcTemplate(dataSource);
+                Long movements = jdbc.queryForObject("select (select count(*) from documento_comercial) + (select count(*) from documento_financeiro) + (select count(*) from pendente)", Long.class);
+                Long series = jdbc.queryForObject("select count(*) from serie where id_tipo_documento='FT' and serie='DEMO26' and numerador=0", Long.class);
+                if (movements == null || movements != 0 || series == null || series != 1)
+                    throw new IllegalStateException("Preparação limpa recusada: movimentos existentes ou série FT indisponível");
+                long users = jdbc.queryForObject("select count(*) from utilizador", Long.class);
+                long clients = jdbc.queryForObject("select count(*) from cliente", Long.class);
+                long articles = jdbc.queryForObject("select count(*) from artigo", Long.class);
+                long allSeries = jdbc.queryForObject("select count(*) from serie", Long.class);
+                return new DemoScenarioCheckService.DemoCheckReport("fac_demo", true, users, clients, articles, allSeries,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, java.util.List.of());
+            });
             return transactions.execute(status -> {
                 if (cancellationId != null) {
                     Long expectedId = pendingSeedCancellation();
@@ -79,7 +103,16 @@ public class DemoScenarioService {
         if (syntheticNc && !syntheticSaftCatalog) {
             throw new IllegalStateException("A nota de crédito demo exige o catálogo SAF-T sintético");
         }
-        if (utilizadorRepository.existsById("admin.demo")) return pendingSeedCancellation();
+        if (masterOnly) {
+            var movements = new JdbcTemplate(dataSource).queryForObject("select (select count(*) from documento_comercial) + (select count(*) from documento_financeiro) + (select count(*) from pendente)", Long.class);
+            if (movements == null || movements != 0) throw new IllegalStateException("Preparação limpa recusada: base contém movimentos");
+        }
+        if (utilizadorRepository.existsById("admin.demo")) return masterOnly ? null : pendingSeedCancellation();
+        var existingHistory = new JdbcTemplate(dataSource).queryForObject(
+                "select exists (select 1 from documento_comercial) or exists (select 1 from documento_financeiro)", Boolean.class);
+        if (Boolean.TRUE.equals(existingHistory)) {
+            throw new IllegalStateException("Preparação demo recusada: a base já contém histórico documental ou financeiro");
+        }
         if (syntheticSaftCatalog) {
             var jdbc=new JdbcTemplate(dataSource);
             String definition="""
@@ -126,6 +159,7 @@ public class DemoScenarioService {
         saveUser("operador.demo", "Operador Demo", "operador@fac.demo", operadorPassword, PapelUtilizador.OPERADOR);
         saveUser("consulta.demo", "Consulta Demo", "consulta@fac.demo", consultaPassword, PapelUtilizador.CONSULTA);
 
+        if (masterOnly) return null;
         Utilizador admin = utilizadorRepository.findById("admin.demo").orElseThrow();
         auditoriaService.registarComo(TipoAuditoriaEvento.LOGIN_SUCESSO, "UTILIZADOR", admin.getCodigo(), admin,
                 ResultadoAuditoria.SUCESSO, admin.getCodigo(), "Entrada no ambiente de demonstracao",

@@ -193,6 +193,7 @@ public class LinhaDocumentoComercialService {
                                       BigDecimal quantidade, BigDecimal precoUnitario, TipoDescontoLinha tipoDesconto,
                                       BigDecimal desconto, String tipoTaxaIvaId, BigDecimal peso) {
         Artigo artigo = findArtigo(requireText(artigoId, "Artigo e obrigatorio"));
+        validarArtigoActivoParaVenda(artigo, documento);
         TipoTaxaIva tipoTaxaIva = findTipoTaxaIvaOrDefault(tipoTaxaIvaId, artigo.getIvaVenda());
         MotorMonetario.validarQuantidadePreco(quantidade, precoUnitario);
         MotorMonetario.validarDesconto(desconto);
@@ -245,6 +246,7 @@ public class LinhaDocumentoComercialService {
             if (linha.getTipoLinha() == TipoLinhaDocumento.TEXTO) {
                 continue;
             }
+            validarArtigoActivoParaVenda(linha.getArtigo(), documento);
             BigDecimal brutoAntes=linha.getValorBruto(), descontoAntes=linha.getValorDesconto(), taxaAntes=linha.getPercentagemIva();
             motorFiscalService.aplicar(linha, documento);
             if (legacy && (brutoAntes == null || brutoAntes.compareTo(linha.getValorBruto()) != 0
@@ -329,6 +331,12 @@ public class LinhaDocumentoComercialService {
             throw new NotFoundException("Linha não encontrada no documento: " + linhaId);
         }
         return linha;
+    }
+
+    static void validarArtigoActivoParaVenda(Artigo artigo, DocumentoComercial documento) {
+        if (artigo != null && artigo.isInativo() && !"NC".equals(documento.getTipoDocumento().getId())) {
+            throw new BadRequestException("Artigo inactivo não pode ser utilizado em nova venda: " + artigo.getCodigo());
+        }
     }
 
     private Artigo findArtigo(String id) {
