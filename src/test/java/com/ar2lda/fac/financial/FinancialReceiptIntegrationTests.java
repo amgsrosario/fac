@@ -1707,4 +1707,51 @@ class FinancialReceiptIntegrationTests {
             .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("TUULI-FIN-TIME-001");
     }
 
+
+    @Test void issuerSnapshotSurvivesCompanyChangeAndNewReceiptUsesNewCompany() {
+        var d=debt("100",false);
+        var oldName=db.queryForObject("select nome from empresa where id=1",String.class);
+        var oldAddress=db.queryForObject("select morada from empresa where id=1",String.class);
+        try {
+            var first=legacy.create(request(d,"10"));
+            var before=new org.springframework.transaction.support.TransactionTemplate(tx).execute(st -> legacy.getImpressao(first.id()).empresa());
+            db.update("update empresa set nome=?,morada=? where id=1","Emitente de ensaio alterado","Rua alterada");
+            var after=new org.springframework.transaction.support.TransactionTemplate(tx).execute(st -> legacy.getImpressao(first.id()).empresa());
+            assertThat(after.nome()).isEqualTo(before.nome());
+            assertThat(after.morada()).isEqualTo(before.morada());
+            var second=legacy.create(request(d,"10"));
+            var next=new org.springframework.transaction.support.TransactionTemplate(tx).execute(st -> legacy.getImpressao(second.id()).empresa());
+            assertThat(next.nome()).isEqualTo("Emitente de ensaio alterado");
+            assertThat(next.morada()).isEqualTo("Rua alterada");
+        } finally {db.update("update empresa set nome=?,morada=? where id=1",oldName,oldAddress);}
+    }
+    @Test void failedLegacyEmissionRollsBackReceiptSnapshotDebtAndNumerator() {
+        var d=debt("100",false);long docs=count("documento_financeiro");long snapshots=db.queryForObject("select count(*) from documento_financeiro where emitente_snapshot_json is not null",Long.class);long number=numerator();
+        doThrow(new IllegalStateException("falha sintetica depois da persistencia")).when(audit).registarComo(any(),anyString(),anyLong(),any(),any(),anyString(),anyString(),anyString());
+        try {assertThatThrownBy(()->legacy.create(request(d,"10"))).hasMessageContaining("falha sintetica");}
+        finally {reset(audit);}
+        assertThat(count("documento_financeiro")).isEqualTo(docs);
+        assertThat(db.queryForObject("select count(*) from documento_financeiro where emitente_snapshot_json is not null",Long.class)).isEqualTo(snapshots);
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,d.pending())).isEqualByComparingTo("100");
+        assertThat(numerator()).isEqualTo(number);
+    }
+    @Test void savedIssuerSnapshotIsImmutableAtDatabaseLevel() {
+        var d=debt("100",false);var receipt=legacy.create(request(d,"10"));
+        assertThatThrownBy(()->db.update("update documento_financeiro set emitente_snapshot_json=? where id=?","{}",receipt.id())).hasRootCauseInstanceOf(org.postgresql.util.PSQLException.class).hasStackTraceContaining("Identidade histórica do emitente do documento financeiro é imutável");
+        String issuerName = new org.springframework.transaction.support.TransactionTemplate(tx).execute(st -> legacy.getImpressao(receipt.id()).empresa().nome());
+        assertThat(issuerName).isNotBlank();
+    }
+    @Test void historicalReceiptWithoutIssuerEvidenceIsNotReprinted() {
+        long id=db.queryForObject("""
+            insert into documento_financeiro(id_cliente,id_tipo_documento,serie,numero_documento,data_emissao,id_moeda,
+              valor_pagamento_bruto,valor_desconto_financeiro,valor_pagamento_liquido,id_mpagamento,data_hora_operacao,
+              id_emissor,momento_emissao,anulado,impresso,data_valor)
+            values(?,'BRC',?,900,'2026-02-01','EUR',10,0,10,'B1P',now(),'B1_EMISSOR',now(),false,false,'2026-02-01') returning id
+            """,Long.class,client,serie);
+        assertThatThrownBy(()->legacy.getImpressao(id)).isInstanceOf(com.ar2lda.fac.exception.ConflictException.class)
+            .hasMessageContaining("identidade histórica do emitente não comprovada");
+        assertThat(db.queryForObject("select emitente_snapshot_json from documento_financeiro where id=?",String.class,id)).isNull();
+        String report = new org.springframework.transaction.support.TransactionTemplate(tx).execute(st -> legacy.getDiagnosticoHtml(id));
+        assertThat(report).contains("Identidade histórica do emitente não comprovada");
+    }
 }

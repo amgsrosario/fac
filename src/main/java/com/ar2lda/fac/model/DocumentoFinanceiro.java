@@ -104,6 +104,16 @@ public class DocumentoFinanceiro {
     @Column(nullable = false)
     private boolean impresso = false;
 
+    @Column(name = "emitente_snapshot_json", columnDefinition = "TEXT")
+    @Setter(AccessLevel.NONE)
+    private String emitenteSnapshotJson;
+
+    public void conservarEmitente(String snapshot) {
+        if (emitenteSnapshotJson != null || snapshot == null || snapshot.isBlank())
+            throw new IllegalStateException("Snapshot do emitente inválido ou já atribuído");
+        emitenteSnapshotJson = snapshot;
+    }
+
     public void atribuirAtcud(String codigoValidacaoAt, String atcud) {
         if (this.atcud != null || this.codigoValidacaoAt != null) {
             throw new IllegalStateException("O ATCUD do documento financeiro já foi atribuído");
