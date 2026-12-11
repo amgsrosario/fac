@@ -81,6 +81,7 @@ public class DocumentoFinanceiroService {
     private final AuditoriaService auditoriaService;
     private final com.ar2lda.fac.financial.FinancialCircuitGuard circuitGuard;
     private final jakarta.persistence.EntityManager entityManager;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @Transactional
     public DocumentoFinanceiroDto create(DocumentoFinanceiroCreateDto dto) {
@@ -121,6 +122,13 @@ public class DocumentoFinanceiroService {
         documento.setEmissor(emissor);
         documento.setMomentoEmissao(OffsetDateTime.now());
         documento.setObservacoes(dto.observacoes());
+        Empresa empresaEmitente = empresaRepository.findById(Empresa.EMPRESA_ID)
+                .orElseThrow(() -> new NotFoundException("Empresa proprietaria nao encontrada"));
+        try {
+            documento.conservarEmitente(objectMapper.writeValueAsString(java.util.Map.of("versao", 1, "emitente", empresaMapper.toDTO(empresaEmitente))));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Não foi possível conservar o emitente do recibo", e);
+        }
         documento = documentoRepository.save(documento);
 
         BigDecimal valorPagamentoBruto = ZERO;
@@ -184,11 +192,23 @@ public class DocumentoFinanceiroService {
 
     public DocumentoFinanceiroImpressaoDto getImpressao(Long id) {
         DocumentoFinanceiro documento = findDocumento(id);
-        Empresa empresa = empresaRepository.findById(Empresa.EMPRESA_ID)
-                .orElseThrow(() -> new NotFoundException("Empresa proprietaria nao encontrada"));
-
+        com.ar2lda.fac.controller.dto.EmpresaDto emitente;
+        if (documento.getEmitenteSnapshotJson() == null) {
+            throw new com.ar2lda.fac.exception.ConflictException(
+                    "Reimpressão indisponível: identidade histórica do emitente não comprovada");
+        } else {
+            try {
+                var snapshot = objectMapper.readTree(documento.getEmitenteSnapshotJson());
+                if (snapshot == null || snapshot.path("versao").asInt(-1) != 1 || !snapshot.path("emitente").isObject())
+                    throw new IllegalStateException("Versão ou dados do emitente inválidos");
+                emitente = objectMapper.treeToValue(snapshot.path("emitente"), com.ar2lda.fac.controller.dto.EmpresaDto.class);
+                if (emitente == null) throw new IllegalStateException("Snapshot do emitente vazio");
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("Snapshot do emitente ilegível", e);
+            }
+        }
         return new DocumentoFinanceiroImpressaoDto(
-                empresaMapper.toDTO(empresa),
+                emitente,
                 clienteMapper.toDTO(documento.getCliente()),
                 toDTO(documento)
         );
@@ -260,7 +280,9 @@ public class DocumentoFinanceiroService {
     }
 
     public String getDiagnosticoHtml(Long id) {
-        DocumentoFinanceiroImpressaoDto impressao = getImpressao(id);
+        DocumentoFinanceiro documento = findDocumento(id);
+        DocumentoFinanceiroImpressaoDto impressao = documento.getEmitenteSnapshotJson() == null ? null : getImpressao(id);
+        DocumentoFinanceiroDto dados = impressao == null ? toDTO(documento) : impressao.documento();
         DocumentoFinanceiroDiagnosticoDto diagnostico = getDiagnostico(id);
 
         StringBuilder html = new StringBuilder();
@@ -290,9 +312,13 @@ public class DocumentoFinanceiroService {
                 <div class="aviso">Nao e documento fiscal. Este relatorio serve apenas para validar dados, linhas, totais e pendentes antes de implementar a impressao definitiva.</div>
                 """);
 
-        appendEmpresa(html, impressao.empresa());
-        appendDocumento(html, impressao.documento(), diagnostico);
-        appendLinhas(html, impressao.documento().linhas());
+        if (impressao == null) {
+            html.append("<div class=\"aviso\">Identidade histórica do emitente não comprovada.</div>");
+        } else {
+            appendEmpresa(html, impressao.empresa());
+        }
+        appendDocumento(html, dados, diagnostico);
+        appendLinhas(html, dados.linhas());
         appendTotais(html, diagnostico.totais());
         appendMensagens(html, "Alertas", diagnostico.alertas());
         appendMensagens(html, "Bloqueios", diagnostico.bloqueios());
