@@ -163,6 +163,26 @@ class DocumentoComercialPdfServiceTests {
     }
 
     @Test
+    void notaCreditoMultipaginaMostraTituloEAvisoEmTodasAsPaginas() throws Exception {
+        ReflectionTestUtils.setField(pdfService,"demoEnabled",true);
+        ReflectionTestUtils.setField(pdfService,"demoNcEnabled",true);
+        var base=criarImpressao(45,Scenario.standard());
+        when(base.documento().tipoDocumentoId()).thenReturn("NC");
+        var referencias=new java.util.ArrayList<DocumentoComercialImpressaoDto.ReferenciaLinha>();
+        for(int i=0;i<base.linhas().size();i++) {
+            long id=i+1L; when(base.linhas().get(i).id()).thenReturn(id);
+            referencias.add(new DocumentoComercialImpressaoDto.ReferenciaLinha(id,100+id,i+1));
+        }
+        var ref=new DocumentoComercialImpressaoDto.ReferenciaRectificacao(17,"FT DEMO26/7",LocalDate.of(2026,11,27),"Correcção");
+        var nc=new DocumentoComercialImpressaoDto(base.empresa(),base.documento(),base.linhas(),ref,referencias);
+        try(var pdf=Loader.loadPDF(gerar(nc))) {
+            assertThat(pdf.getNumberOfPages()).isGreaterThan(1);
+            for(int page=1;page<=pdf.getNumberOfPages();page++)
+                assertThat(pageText(pdf,page)).contains("Nota de crédito", "DEMONSTRAÇÃO — SEM VALIDADE FISCAL");
+        }
+    }
+
+    @Test
     void ncDemoNaoPerdeExigenciaDeReferenciaQuandoFlagDesligadaOuQrCorrupto() {
         var base=criarImpressao(1, Scenario.standard());
         when(base.documento().tipoDocumentoId()).thenReturn("NC");
