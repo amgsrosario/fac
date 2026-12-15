@@ -162,11 +162,11 @@ public class PendenteService {
     private ContaCorrenteDocumentoDto buildDocumento(Pendente pendente, List<LinhaDocumentoFinanceiro> movimentos) {
         BigDecimal recebidoAtivo = movimentos.stream()
                 .filter(linha -> !linha.getDocumentoFinanceiro().isAnulado())
-                .map(LinhaDocumentoFinanceiro::getValorALiquidar)
+                .map(LinhaDocumentoFinanceiro::getValorPagamentoLiquido)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal recebidoAnulado = movimentos.stream()
                 .filter(linha -> linha.getDocumentoFinanceiro().isAnulado())
-                .map(LinhaDocumentoFinanceiro::getValorALiquidar)
+                .map(LinhaDocumentoFinanceiro::getValorPagamentoLiquido)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return new ContaCorrenteDocumentoDto(

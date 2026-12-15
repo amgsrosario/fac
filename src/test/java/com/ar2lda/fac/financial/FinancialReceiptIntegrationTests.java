@@ -1007,7 +1007,7 @@ class FinancialReceiptIntegrationTests {
 
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_COMMIT_LAB",matches="true")
-    void experimentalNcCommitRequiresEvidenceAllLinesAndOriginReduction() {
+    void experimentalNcCommitRequiresEvidenceAndExplicitCompensation() {
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal,fiscal_catalog_code,fiscal_catalog_revision) values('FT','FT teste',2,1,1,'FT','FT',9000001) on conflict do nothing");
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal) values('NC','NC teste',2,1,2,'NC') on conflict do nothing");
         serie="NC26";
@@ -1047,16 +1047,6 @@ class FinancialReceiptIntegrationTests {
         assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
         assertThat(db.queryForObject("select count(*) from demo_saft_signature_evidence where documento_id=?",Long.class,note)).isZero();
         assertThatThrownBy(()->transaction.execute(status->{
-            db.update(evidence,note,noteNumber);
-            db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
-            db.update("insert into nc_credito values (?,?,?,'EUR',36.9)",note,invoice,client);
-            db.update("insert into nc_rectificacao_linha values (?,?,?,0,30,6.9)",note,rectification,original);
-            db.execute("set constraints nc_credito_integridade_commit immediate"); return null;
-        })).hasStackTraceContaining("Redução da factura de origem não corresponde ao crédito emitido");
-        assertThat(db.queryForObject("select estado from documento_comercial where id=?",String.class,note)).isEqualTo("RASCUNHO");
-        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
-        assertThat(db.queryForObject("select count(*) from nc_credito where documento_nc_id=?",Long.class,note)).isZero();
-        assertThatThrownBy(()->transaction.execute(status->{
             db.update("update linha_documento_comercial set percentagem_iva=22 where id=?",rectification);
             db.update(evidence,note,noteNumber);
             db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
@@ -1072,6 +1062,10 @@ class FinancialReceiptIntegrationTests {
             db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
             new NotaCreditoLedger(db).registarCredito(note,invoice);
         });
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
+        assertThat(db.queryForObject("select count(*) from nc_aplicacao_origem where documento_nc_id=?",Long.class,note)).isZero();
+        assertThat(db.queryForObject("select valor from nc_credito where documento_nc_id=?",BigDecimal.class,note)).isEqualByComparingTo("36.90");
+        transaction.executeWithoutResult(status -> new NotaCreditoLedger(db).compensar(UUID.randomUUID(),note,pending,m("36.90"),"B1_EMISSOR"));
         assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("86.10");
         assertThat(db.queryForObject("select count(*) from nc_rectificacao_linha where documento_nc_id=?",Long.class,note)).isEqualTo(1);
         db.update("update documento_comercial set impresso=true where id=?",note);

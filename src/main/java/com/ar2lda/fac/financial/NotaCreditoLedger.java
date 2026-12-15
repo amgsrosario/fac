@@ -73,10 +73,8 @@ public class NotaCreditoLedger {
                  where b.documento_nc_id=? order by b.linha_nc_id
                 """,notaId);
         require(linhas>0,"NC sem linhas de origem comprovadas");
-        BigDecimal antes=euros(pendente.valor());
-        BigDecimal aplicado=total.min(antes);
-        if(aplicado.signum()>0) db.update("insert into nc_aplicacao_origem(documento_nc_id,pendente_id,valor,valor_antes,valor_depois) values (?,?,?,?,?)",
-                notaId,pendente.id(),aplicado,antes,antes.subtract(aplicado));
+        // O crédito só reduz um pendente após confirmação expressa.
+
     }
 
     /** Operação expressa sem criação de documento financeiro ou movimento de caixa. */

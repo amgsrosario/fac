@@ -23,17 +23,18 @@ public class PendentesListagemRepository {
                                          boolean apenasVencidos, String pesquisa, int page, int size) {
         boolean historico = fimData != null;
         // Preserve the historical receipt rule: current non-cancelled receipts, issued through the reference date.
-        String recebidos = historico ? """
+        String recebidos = """
                 recebidos as (
-                    select l.id_pendente, sum(l.valor_pagamento_bruto) as valor
+                    select l.id_pendente, sum(l.valor_pagamento_bruto) as liquidado,
+                           sum(l.valor_pagamento_liquido) as recebido
                     from linha_documento_financeiro l
                     join documento_financeiro f on f.id = l.id_documento_financeiro
-                    where f.anulado = false and f.data_emissao <= :data
+                    where f.anulado = false %s
                     group by l.id_pendente
                 ),
-                """ : "";
-        String valorRecebido = historico ? "coalesce(r.valor, 0)" : "coalesce(p.valor_documento, 0) - coalesce(p.valor_pendente, 0)";
-        String valorPendente = historico ? "coalesce(p.valor_documento, 0) - coalesce(r.valor, 0)" : "p.valor_pendente";
+                """.formatted(historico ? "and f.data_emissao <= :data" : "");
+        String valorRecebido = "coalesce(r.recebido, 0)";
+        String valorPendente = historico ? "coalesce(p.valor_documento, 0) - coalesce(r.liquidado, 0)" : "p.valor_pendente";
         String estado = historico ? """
                 d.estado in ('EMITIDO', 'ANULADO')
                 and (d.anulado = false or d.data_hora_anulacao is null or d.data_hora_anulacao > :fimData)
@@ -73,7 +74,7 @@ public class PendentesListagemRepository {
                 from resumo left join pagina on true
                 order by %s
                 """.formatted(valorRecebido, valorPendente,
-                historico ? "left join recebidos r on r.id_pendente = p.id" : "", estado, valorPendente,
+                "left join recebidos r on r.id_pendente = p.id", estado, valorPendente,
                 apenasVencidos ? "and p.data_vencimento <= :data" : "",
                 clienteIds.isEmpty() ? "" : "and c.id in (:clienteIds)",
                 pesquisa == null || pesquisa.isBlank() ? "" : """
