@@ -45,6 +45,7 @@ public class PendenteService {
     private final ClienteRepository clienteRepository;
     private final Clock clock;
     private final PendenteMapper mapper;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
     public Page<PendenteDto> list(Pageable pageable) {
         return repository.findAll(pageable).map(mapper::toDTO);
@@ -110,7 +111,7 @@ public class PendenteService {
         return new ContaCorrenteClienteDiagnosticoDto(
                 cliente.getId(),
                 cliente.getNome(),
-                buildTotais(documentos),
+                buildTotais(clienteId, documentos),
                 documentos,
                 buildAlertas(documentos)
         );
@@ -218,17 +219,26 @@ public class PendenteService {
         return "ABERTO";
     }
 
-    private List<ContaCorrenteMoedaResumoDto> buildTotais(List<ContaCorrenteDocumentoDto> documentos) {
+    private List<ContaCorrenteMoedaResumoDto> buildTotais(Long clienteId, List<ContaCorrenteDocumentoDto> documentos) {
         Map<String, List<ContaCorrenteDocumentoDto>> porMoeda = new LinkedHashMap<>();
         documentos.forEach(documento -> porMoeda.computeIfAbsent(documento.moedaId(), key -> new ArrayList<>()).add(documento));
 
+        Map<String, BigDecimal> creditos = new LinkedHashMap<>();
+        db.query("""
+                select c.moeda_id, sum(c.valor
+                    - coalesce((select sum(valor) from nc_aplicacao_origem where documento_nc_id=c.documento_nc_id),0)
+                    - coalesce((select sum(valor) from nc_compensacao where documento_nc_id=c.documento_nc_id),0))
+                  from nc_credito c join documento_comercial n on n.id=c.documento_nc_id
+                 where c.cliente_id=? and n.estado='EMITIDO' and not n.anulado group by c.moeda_id
+                """, rs -> { creditos.put(rs.getString(1), rs.getBigDecimal(2)); }, clienteId);
+        creditos.keySet().forEach(moeda -> porMoeda.computeIfAbsent(moeda, key -> new ArrayList<>()));
         return porMoeda.entrySet().stream()
-                .map(entry -> buildTotalMoeda(entry.getKey(), entry.getValue()))
+                .map(entry -> buildTotalMoeda(entry.getKey(), entry.getValue(), creditos.getOrDefault(entry.getKey(), BigDecimal.ZERO)))
                 .sorted(Comparator.comparing(ContaCorrenteMoedaResumoDto::moedaId))
                 .toList();
     }
 
-    private ContaCorrenteMoedaResumoDto buildTotalMoeda(String moedaId, List<ContaCorrenteDocumentoDto> documentos) {
+    private ContaCorrenteMoedaResumoDto buildTotalMoeda(String moedaId, List<ContaCorrenteDocumentoDto> documentos, BigDecimal credito) {
         return new ContaCorrenteMoedaResumoDto(
                 moedaId,
                 documentos.size(),
@@ -236,7 +246,9 @@ public class PendenteService {
                 sum(documentos.stream().map(ContaCorrenteDocumentoDto::valorDocumento).toList()),
                 sum(documentos.stream().map(ContaCorrenteDocumentoDto::valorRecebidoAtivo).toList()),
                 sum(documentos.stream().map(ContaCorrenteDocumentoDto::valorRecebidoAnulado).toList()),
-                sum(documentos.stream().map(ContaCorrenteDocumentoDto::valorPendente).toList())
+                sum(documentos.stream().map(ContaCorrenteDocumentoDto::valorPendente).toList()),
+                credito,
+                sum(documentos.stream().map(ContaCorrenteDocumentoDto::valorPendente).toList()).subtract(credito)
         );
     }
 

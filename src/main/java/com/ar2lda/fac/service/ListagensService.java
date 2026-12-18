@@ -168,15 +168,9 @@ public class ListagensService {
 
     @Transactional(readOnly = true)
     public PendentesListagemDto pendentes(List<Long> clienteIds, boolean apenasVencidos) {
-        List<Long> filtroClientes = filtroClientes(clienteIds);
-        boolean filtrarClientes = !filtroClientes.isEmpty();
-        LocalDate hoje = LocalDate.now(clock);
-        List<PendenteListagemDto> linhas = pendenteRepository
-                .findPendentesListagem(hoje, apenasVencidos, filtrarClientes, filtrarClientes ? filtroClientes : List.of(-1L))
-                .stream()
-                .map(this::toPendenteListagemDto)
-                .toList();
-        return new PendentesListagemDto(linhas, pendentesTotais(linhas));
+        var pagina = pendentesListagemRepository.consultar(LocalDate.now(clock), null,
+                filtroClientes(clienteIds), apenasVencidos, null, 0, Integer.MAX_VALUE);
+        return new PendentesListagemDto(pagina.linhas(), pagina.totais());
     }
 
     @Transactional(readOnly = true)
@@ -186,21 +180,10 @@ public class ListagensService {
 
     @Transactional(readOnly = true)
     public PendentesListagemDto pendentesAData(LocalDate dataReferencia, List<Long> clienteIds, boolean apenasVencidos) {
-        List<Long> filtroClientes = filtroClientes(clienteIds);
-        boolean filtrarClientes = !filtroClientes.isEmpty();
-        List<Pendente> pendentes = pendenteRepository.findPendentesADataListagem(
-                dataReferencia,
+        var pagina = pendentesListagemRepository.consultar(dataReferencia,
                 dataReferencia.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toOffsetDateTime(),
-                apenasVencidos,
-                filtrarClientes,
-                filtrarClientes ? filtroClientes : List.of(-1L)
-        );
-        Map<Long, BigDecimal> recebidoPorPendente = recebidoPorPendenteAteData(pendentes, dataReferencia);
-        List<PendenteListagemDto> linhas = pendentes.stream()
-                .map(pendente -> toPendenteListagemDto(pendente, recebidoPorPendente.getOrDefault(pendente.getId(), BigDecimal.ZERO)))
-                .filter(linha -> nullToZero(linha.pendente()).compareTo(BigDecimal.ZERO) > 0)
-                .toList();
-        return new PendentesListagemDto(linhas, pendentesTotais(linhas));
+                filtroClientes(clienteIds), apenasVencidos, null, 0, Integer.MAX_VALUE);
+        return new PendentesListagemDto(pagina.linhas(), pagina.totais());
     }
 
     private ListagemLinhaComercialDto toLinhaComercialDto(LinhaDocumentoComercial linha) {

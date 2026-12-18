@@ -9,6 +9,8 @@ public record ContaCorrenteMoedaResumoDto(
         BigDecimal valorDocumento,
         BigDecimal valorRecebidoAtivo,
         BigDecimal valorRecebidoAnulado,
-        BigDecimal valorPendente
+        BigDecimal valorPendente,
+        BigDecimal creditoDisponivel,
+        BigDecimal saldoLiquido
 ) {
 }

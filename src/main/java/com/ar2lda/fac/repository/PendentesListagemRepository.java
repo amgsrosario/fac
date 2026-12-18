@@ -33,14 +33,26 @@ public class PendentesListagemRepository {
                     group by l.id_pendente
                 ),
                 """.formatted(historico ? "and f.data_emissao <= :data" : "");
+        String creditos = historico ? """
+                creditos as (
+                    select pendente_id, sum(valor) as valor from (
+                        select a.pendente_id, a.valor from nc_aplicacao_origem a
+                        join documento_comercial n on n.id=a.documento_nc_id
+                        where n.data_emissao <= :data
+                        union all
+                        select c.pendente_id, c.valor from nc_compensacao c
+                        where c.criado_em < :fimData
+                    ) aplicacoes group by pendente_id
+                ),
+                """ : "";
         String valorRecebido = "coalesce(r.recebido, 0)";
-        String valorPendente = historico ? "coalesce(p.valor_documento, 0) - coalesce(r.liquidado, 0)" : "p.valor_pendente";
+        String valorPendente = historico ? "coalesce(p.valor_documento, 0) - coalesce(r.liquidado, 0) - coalesce(ca.valor, 0)" : "p.valor_pendente";
         String estado = historico ? """
                 d.estado in ('EMITIDO', 'ANULADO')
                 and (d.anulado = false or d.data_hora_anulacao is null or d.data_hora_anulacao > :fimData)
                 """ : "d.estado = 'EMITIDO' and d.anulado = false";
         String ordem = (historico ? "vencimento, " : "") + "data, tipo, serie, numero, id";
-        String sql = "with " + recebidos + """
+        String sql = "with " + recebidos + creditos + """
                 filtrados as (
                     select p.id, d.id as documento_id,
                            concat(p.id_tipo_documento, ' ', p.serie_documento, '/', p.numero_documento) as documento,
@@ -74,7 +86,7 @@ public class PendentesListagemRepository {
                 from resumo left join pagina on true
                 order by %s
                 """.formatted(valorRecebido, valorPendente,
-                "left join recebidos r on r.id_pendente = p.id", estado, valorPendente,
+                "left join recebidos r on r.id_pendente = p.id" + (historico ? " left join creditos ca on ca.pendente_id = p.id" : ""), estado, valorPendente,
                 apenasVencidos ? "and p.data_vencimento <= :data" : "",
                 clienteIds.isEmpty() ? "" : "and c.id in (:clienteIds)",
                 pesquisa == null || pesquisa.isBlank() ? "" : """

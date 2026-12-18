@@ -82,6 +82,33 @@ public class DocumentoFinanceiroService {
     private final com.ar2lda.fac.financial.FinancialCircuitGuard circuitGuard;
     private final jakarta.persistence.EntityManager entityManager;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+
+    /** Serializa repetições da mesma emissão sem transferir a autoridade para FinancialCore. */
+    @Transactional
+    public DocumentoFinanceiroDto createIdempotent(java.util.UUID requestId, DocumentoFinanceiroCreateDto dto) {
+        if (requestId == null) throw new BadRequestException("Identificador do pedido de recibo obrigatório");
+        String actor = currentUserService.resolve(dto.emissorId(), "emitir documento financeiro").getCodigo();
+        String resumo;
+        try {
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            resumo=java.util.HexFormat.of().formatHex(digest.digest(objectMapper.writeValueAsBytes(dto)));
+        } catch (java.security.GeneralSecurityException | com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Não foi possível identificar o pedido de recibo",e);
+        }
+        db.queryForList("select pg_advisory_xact_lock(hashtextextended(?,0))", "LEGACY_RC_REQUEST:"+requestId);
+        var existentes=db.queryForList("select utilizador_codigo,resumo_pedido,documento_id from recibo_pedido_idempotente where id=?",requestId);
+        if (!existentes.isEmpty()) {
+            var anterior=existentes.getFirst();
+            if (!actor.equals(anterior.get("utilizador_codigo")) || !resumo.equals(anterior.get("resumo_pedido")))
+                throw new com.ar2lda.fac.exception.ConflictException("Identificador de pedido já usado com outros dados ou utilizador");
+            return getById(((Number)anterior.get("documento_id")).longValue());
+        }
+        DocumentoFinanceiroDto criado=create(dto);
+        db.update("insert into recibo_pedido_idempotente(id,utilizador_codigo,resumo_pedido,documento_id) values (?,?,?,?)",
+                requestId,actor,resumo,criado.id());
+        return criado;
+    }
 
     @Transactional
     public DocumentoFinanceiroDto create(DocumentoFinanceiroCreateDto dto) {

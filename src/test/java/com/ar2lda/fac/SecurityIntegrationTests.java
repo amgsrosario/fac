@@ -250,7 +250,7 @@ class SecurityIntegrationTests {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value("Permissao funcional insuficiente"));
 
-        mockMvc.perform(post("/documentos-financeiros").header("Authorization", "Bearer " + token)
+        mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString()).header("Authorization", "Bearer " + token)
                         .contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden());
 

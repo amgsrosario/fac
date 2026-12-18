@@ -62,3 +62,43 @@ for(const explicit of [false,true]) test(`POST contains effective value date: ex
   await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
   expect((await posted).postDataJSON()).toMatchObject({dataEmissao:'2026-02-01',dataValor:explicit?'2026-01-15':'2026-02-01',linhas:[{pendenteId:7,valorALiquidar:30}]});
 });
+
+test('lost receipt response is recovered with the same request identity',async({page})=>{
+  await preparedReceipt(page);
+  const ids:string[]=[];let committed=0;let recorded:unknown=null;
+  await page.route('**/api/documentos-financeiros',async route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    const id=route.request().headers()['idempotency-key'];ids.push(id);
+    if(!recorded){recorded=route.request().postDataJSON();committed++;return route.abort('failed');}
+    expect(route.request().postDataJSON()).toEqual(recorded);
+    return route.fulfill({contentType:'application/json',body:JSON.stringify({id:99,clienteId:1,tipoDocumentoId:'RC',serie:'A',numeroDocumento:1,dataEmissao:'2026-02-01',moedaId:'EUR',valorPagamentoLiquido:30,mPagamentoId:'TFB',emissorId:'TESTE',anulado:false,linhas:[]})});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Recuperar pedido de recibo'})).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Recuperar pedido de recibo'}).click();
+  await expect(page.getByText('RC A/1 emitido por 30,00 EUR. Pendentes atualizados.')).toBeVisible();
+  expect(ids).toHaveLength(2);expect(ids[0]).toBeTruthy();expect(ids[1]).toBe(ids[0]);expect(committed).toBe(1);
+  await expect(page.getByRole('button',{name:'Recuperar pedido de recibo'})).toHaveCount(0);
+});
+
+test('definitive receipt refusal unlocks the form for correction',async({page})=>{
+  await preparedReceipt(page);
+  let requests=0;const ids:string[]=[];
+  await page.route('**/api/documentos-financeiros',async route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    ids.push(route.request().headers()['idempotency-key']);requests++;
+    if(requests===1)return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({message:'Dados do recibo recusados'})});
+    return route.fulfill({contentType:'application/json',body:JSON.stringify({id:99,clienteId:1,tipoDocumentoId:'RC',serie:'A',numeroDocumento:1,dataEmissao:'2026-02-01',moedaId:'EUR',valorPagamentoLiquido:20,mPagamentoId:'TFB',emissorId:'TESTE',anulado:false,linhas:[]})});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('Dados do recibo recusados')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Recuperar pedido de recibo'})).toHaveCount(0);
+  await page.getByLabel('Valor recebido',{exact:true}).fill('20');
+  await page.getByLabel(/Valor a liquidar de/).fill('20');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('RC A/1 emitido por 20,00 EUR. Pendentes atualizados.')).toBeVisible();
+  expect(ids).toHaveLength(2);expect(ids[0]).toBeTruthy();expect(ids[1]).not.toBe(ids[0]);
+});
