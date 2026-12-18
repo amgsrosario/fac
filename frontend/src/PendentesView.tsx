@@ -1040,6 +1040,13 @@ function AplicarRecebimentoConta({clienteId, documentos, onApplied}: {clienteId:
   const key = `tuuli:aplicacao-conta:${getAuthSession()?.codigo ?? "sem-utilizador"}:${clienteId}`;
   const [creditos, setCreditos] = useState<CreditoConta[]>([]);
   const [recibo, setRecibo] = useState(""); const [pendente, setPendente] = useState(""); const [valor, setValor] = useState("");
+  const [pedidoCorrompido] = useState(() => {
+    try {
+      const raw=localStorage.getItem(key); if (!raw) return false;
+      const value=JSON.parse(raw) as Partial<PedidoConta>;
+      return !value || typeof value.id !== "string" || !Number.isInteger(value.reciboId) || !Number.isInteger(value.pendenteId) || typeof value.valor !== "number" || value.valor <= 0;
+    } catch { return true; }
+  });
   const [pedido, setPedido] = useState<PedidoConta | null>(() => { try { return JSON.parse(localStorage.getItem(key) || "null") as PedidoConta | null; } catch { return null; } });
   const [busy, setBusy] = useState(false); const [erro, setErro] = useState<string | null>(null);
   async function carregar() { setCreditos(await fetchJson<CreditoConta[]>(`/api/recebimentos-por-conta/clientes/${clienteId}`)); }
@@ -1060,7 +1067,7 @@ function AplicarRecebimentoConta({clienteId, documentos, onApplied}: {clienteId:
       const res=await apiFetch("/api/recebimentos-por-conta/aplicacoes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(tentativa)});
       if (!res.ok) {
         const mensagem=await responseError(res);
-        if ([400,404,409,422].includes(res.status)) { localStorage.removeItem(key); setPedido(null); }
+        if ([400,404,422].includes(res.status)) { localStorage.removeItem(key); setPedido(null); }
         throw new Error(mensagem);
       }
       localStorage.removeItem(key);setPedido(null);setRecibo("");setPendente("");setValor("");
@@ -1068,6 +1075,7 @@ function AplicarRecebimentoConta({clienteId, documentos, onApplied}: {clienteId:
     } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível confirmar a aplicação."); }
     finally { setBusy(false); }
   }
+  if (pedidoCorrompido) return <section aria-label="Recebimentos por conta"><p role="alert">Não foi possível verificar a aplicação guardada. Contacte o responsável antes de iniciar outra aplicação.</p></section>;
   if (!creditos.length && !pedido && !erro) return null;
   return <section aria-label="Recebimentos por conta"><h3>Recebimentos por conta</h3>
     {erro && <p role="alert">{erro}</p>}
