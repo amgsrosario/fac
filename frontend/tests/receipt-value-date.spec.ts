@@ -8,6 +8,7 @@ async function receipts(page: Page, value: string | null = '2026-01-10') {
     if(path==='dashboard/comercial') return send({documentosVencidos:{quantidade:0,valor:0},vendas:0,recebimentos:0,valorEmAberto:0,moedaId:'EUR',evolucao:[],clientesComMaiorSaldo:[]});
     if(path==='clientes/com-pendentes') return send({content:[{id:1,codigo:1,nome:'Cliente Valor',nif:'509000001',moedaId:'EUR',mPagamentoId:'TFB',quantidadePendentes:1}],totalElements:1,totalPages:1});
     if(path==='pendentes/clientes/1/abertos') return send([{id:7,documentoComercialId:70,clienteId:1,tipoDocumentoId:'FT',numeroDocumento:7,serieDocumento:'A',valorDocumento:100,valorPendente:100,dataDocumento:'2026-01-10',dataVencimento:'2026-03-01',moedaId:'EUR'}]);
+    if(path.startsWith('documentos-financeiros/pedidos/') && path.endsWith('/consultar')) return send({estado:'NAO_REGISTADO',recibo:null});
     if(path==='documentos-financeiros' && route.request().method()==='POST') return send({...receipt,...route.request().postDataJSON()});
     if(path==='documentos-financeiros/99') return send(receipt);
     if(path==='documentos-financeiros/resumos') return send({content:[receipt],totalElements:1,totalPages:1,number:0});
@@ -101,4 +102,84 @@ test('definitive receipt refusal unlocks the form for correction',async({page})=
   await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
   await expect(page.getByText('RC A/1 emitido por 20,00 EUR. Pendentes atualizados.')).toBeVisible();
   expect(ids).toHaveLength(2);expect(ids[0]).toBeTruthy();expect(ids[1]).not.toBe(ids[0]);
+});
+
+test('HTTP 409 presents refusal and permits correction without duplicating a receipt',async({page})=>{
+  await preparedReceipt(page);
+  const ids:string[]=[];let created=0;
+  await page.route('**/api/documentos-financeiros',async route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    ids.push(route.request().headers()['idempotency-key']);
+    if(ids.length===1)return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'Identificador de pedido já usado com outros dados ou utilizador'})});
+    created++;return route.fulfill({contentType:'application/json',body:JSON.stringify({id:99,clienteId:1,tipoDocumentoId:'RC',serie:'A',numeroDocumento:1,dataEmissao:'2026-02-01',moedaId:'EUR',valorPagamentoLiquido:30,mPagamentoId:'TFB',emissorId:'TESTE',anulado:false,linhas:[]})});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('Identificador de pedido já usado com outros dados ou utilizador',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Corrigir pedido recusado'}).click();
+  await expect(page.getByLabel('Valor recebido',{exact:true})).toHaveValue('30');
+  await expect(page.getByLabel(/Valor a liquidar de/)).toHaveValue('30');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('RC A/1 emitido por 30,00 EUR. Pendentes atualizados.')).toBeVisible();
+  expect(ids).toHaveLength(2);expect(ids[1]).not.toBe(ids[0]);expect(created).toBe(1);
+});
+
+test('HTTP 409 after reload restores the saved receipt data',async({page})=>{
+  await preparedReceipt(page);
+  const ids:string[]=[];let created=0;
+  await page.route('**/api/documentos-financeiros',async route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    ids.push(route.request().headers()['idempotency-key']);
+    if(ids.length<=2)return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'Identificador de pedido já usado com outros dados ou utilizador'})});
+    created++;return route.fulfill({contentType:'application/json',body:JSON.stringify({id:99,clienteId:1,tipoDocumentoId:'RC',serie:'A',numeroDocumento:1,dataEmissao:'2026-02-01',moedaId:'EUR',valorPagamentoLiquido:30,mPagamentoId:'TFB',emissorId:'TESTE',anulado:false,linhas:[]})});
+  });
+  page.on('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Corrigir pedido recusado'})).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Recuperar pedido de recibo'}).click();
+  await page.getByRole('button',{name:'Corrigir pedido recusado'}).click();
+  await expect(page.getByLabel('Valor recebido',{exact:true})).toHaveValue('30');
+  await expect(page.getByLabel(/Valor a liquidar de/)).toHaveValue('30');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('RC A/1 emitido por 30,00 EUR. Pendentes atualizados.')).toBeVisible();
+  expect(ids[1]).toBe(ids[0]);expect(ids[2]).not.toBe(ids[0]);expect(created).toBe(1);
+});
+
+test('409 with an existing receipt requires identification and explicit confirmation',async({page})=>{
+  await preparedReceipt(page);
+  let posts=0;
+  await page.route('**/api/documentos-financeiros',async route=>{
+    if(route.request().method()!=='POST') return route.fallback();
+    posts++; if(posts===1)return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'Chave já utilizada'})});
+    return route.fulfill({contentType:'application/json',body:JSON.stringify({id:99,clienteId:1,tipoDocumentoId:'RC',serie:'A',numeroDocumento:1,dataEmissao:'2026-02-01',moedaId:'EUR',valorPagamentoLiquido:30,mPagamentoId:'TFB',emissorId:'TESTE',anulado:false,linhas:[]})});
+  });
+  await page.route('**/api/documentos-financeiros/pedidos/*/consultar',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({estado:'OUTRO_PEDIDO',recibo:{id:98,tipoDocumentoId:'RC',serie:'A',numeroDocumento:8,clienteId:1,dataEmissao:'2026-02-01',anulado:false,valorPagamentoLiquido:45,moedaId:'EUR'}})}));
+  page.on('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText(/A chave pertence a RC A\/8/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Corrigir pedido recusado'})).toBeDisabled();
+  await page.getByRole('checkbox',{name:/Confirmei que este recibo não corresponde/}).check();
+  await page.getByRole('button',{name:'Corrigir pedido recusado'}).click();
+  await expect(page.getByLabel('Valor recebido',{exact:true})).toHaveValue('30');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('RC A/1 emitido por 30,00 EUR. Pendentes atualizados.')).toBeVisible();
+  expect(posts).toBe(2);
+});
+
+test('409 for the same committed request displays the existing receipt without another emission',async({page})=>{
+  await preparedReceipt(page);let posts=0;
+  await page.route('**/api/documentos-financeiros',route=>{posts++;return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'Conflito'})});});
+  await page.route('**/api/documentos-financeiros/pedidos/*/consultar',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({estado:'CONFIRMADO',recibo:{id:99,clienteId:1,tipoDocumentoId:'RC',serie:'A',numeroDocumento:1,dataEmissao:'2026-02-01',moedaId:'EUR',valorPagamentoLiquido:30,mPagamentoId:'TFB',emissorId:'TESTE',anulado:false,linhas:[]}})}));
+  page.on('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText('RC A/1 emitido por 30,00 EUR. Pendentes atualizados.')).toBeVisible();expect(posts).toBe(1);
+});
+
+test('409 with an unverified owner keeps the request blocked',async({page})=>{
+  await preparedReceipt(page);
+  await page.route('**/api/documentos-financeiros',route=>route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({message:'Conflito'})}));
+  await page.route('**/api/documentos-financeiros/pedidos/*/consultar',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({estado:'INDETERMINADO',recibo:null})}));
+  page.on('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  await expect(page.getByText(/Não foi possível verificar o recibo/)).toBeVisible();
+  await expect(page.getByRole('button',{name:'Corrigir pedido recusado'})).toHaveCount(0);
 });

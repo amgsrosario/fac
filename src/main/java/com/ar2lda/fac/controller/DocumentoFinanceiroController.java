@@ -44,6 +44,13 @@ public class DocumentoFinanceiroController implements GenericController {
         return ResponseEntity.created(location).body(created);
     }
 
+    @PostMapping("/pedidos/{requestId}/consultar")
+    @PreAuthorize("@functionalAuthorization.has(T(com.ar2lda.fac.model.PermissaoFuncional).TESOURARIA_GERIR)")
+    public DocumentoFinanceiroService.SituacaoPedido consultarPedido(@PathVariable java.util.UUID requestId,
+            @RequestBody @Valid DocumentoFinanceiroCreateDto dto) {
+        return service.consultarPedido(requestId,dto);
+    }
+
     @GetMapping
     public Page<DocumentoFinanceiroDto> list(Pageable pageable) {
         return service.list(pageable);

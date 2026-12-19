@@ -89,13 +89,7 @@ public class DocumentoFinanceiroService {
     public DocumentoFinanceiroDto createIdempotent(java.util.UUID requestId, DocumentoFinanceiroCreateDto dto) {
         if (requestId == null) throw new BadRequestException("Identificador do pedido de recibo obrigatório");
         String actor = currentUserService.resolve(dto.emissorId(), "emitir documento financeiro").getCodigo();
-        String resumo;
-        try {
-            var digest=java.security.MessageDigest.getInstance("SHA-256");
-            resumo=java.util.HexFormat.of().formatHex(digest.digest(objectMapper.writeValueAsBytes(dto)));
-        } catch (java.security.GeneralSecurityException | com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new IllegalStateException("Não foi possível identificar o pedido de recibo",e);
-        }
+        String resumo=resumoPedido(dto);
         db.queryForList("select pg_advisory_xact_lock(hashtextextended(?,0))", "LEGACY_RC_REQUEST:"+requestId);
         var existentes=db.queryForList("select utilizador_codigo,resumo_pedido,documento_id from recibo_pedido_idempotente where id=?",requestId);
         if (!existentes.isEmpty()) {
@@ -104,10 +98,41 @@ public class DocumentoFinanceiroService {
                 throw new com.ar2lda.fac.exception.ConflictException("Identificador de pedido já usado com outros dados ou utilizador");
             return getById(((Number)anterior.get("documento_id")).longValue());
         }
+        if (Boolean.TRUE.equals(db.queryForObject("select exists(select 1 from recibo_pedido_encerrado where id=?)",Boolean.class,requestId)))
+            throw new com.ar2lda.fac.exception.ConflictException("Pedido de recibo encerrado sem emissão");
         DocumentoFinanceiroDto criado=create(dto);
         db.update("insert into recibo_pedido_idempotente(id,utilizador_codigo,resumo_pedido,documento_id) values (?,?,?,?)",
                 requestId,actor,resumo,criado.id());
         return criado;
+    }
+
+    private String resumoPedido(DocumentoFinanceiroCreateDto dto) {
+        try {
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(digest.digest(objectMapper.writeValueAsBytes(dto)));
+        } catch (java.security.GeneralSecurityException | com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Não foi possível identificar o pedido de recibo",e);
+        }
+    }
+
+    public record SituacaoPedido(String estado, DocumentoFinanceiroDto recibo) {}
+
+    /** Consulta serializada; nunca expõe recibos associados a outro utilizador. */
+    @Transactional
+    public SituacaoPedido consultarPedido(java.util.UUID requestId, DocumentoFinanceiroCreateDto dto) {
+        String actor=currentUserService.resolve(dto.emissorId(), "consultar pedido de recibo").getCodigo();
+        String resumo=resumoPedido(dto);
+        db.queryForList("select pg_advisory_xact_lock(hashtextextended(?,0))", "LEGACY_RC_REQUEST:"+requestId);
+        var existentes=db.queryForList("select utilizador_codigo,resumo_pedido,documento_id from recibo_pedido_idempotente where id=?",requestId);
+        if (existentes.isEmpty()) {
+            db.update("insert into recibo_pedido_encerrado(id,utilizador_codigo) values (?,?) on conflict do nothing",requestId,actor);
+            String titular=db.queryForObject("select utilizador_codigo from recibo_pedido_encerrado where id=?",String.class,requestId);
+            return new SituacaoPedido(actor.equals(titular) ? "NAO_REGISTADO" : "INDETERMINADO",null);
+        }
+        var anterior=existentes.getFirst();
+        if (!actor.equals(anterior.get("utilizador_codigo"))) return new SituacaoPedido("INDETERMINADO",null);
+        DocumentoFinanceiroDto recibo=getById(((Number)anterior.get("documento_id")).longValue());
+        return new SituacaoPedido(resumo.equals(anterior.get("resumo_pedido")) ? "CONFIRMADO" : "OUTRO_PEDIDO",recibo);
     }
 
     @Transactional
