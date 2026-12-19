@@ -100,7 +100,7 @@ public class DocumentoComercialController implements GenericController {
     public ResponseEntity<byte[]> getPdf(@PathVariable Long id) {
         DocumentoComercialPdfService.PdfDocumento pdf = pdfService.gerar(id);
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + pdf.filename() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + pdf.filename() + "\"")
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf.content());
     }

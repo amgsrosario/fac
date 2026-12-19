@@ -6,6 +6,7 @@ import { FilterMatchMode } from "primereact/api";
 import { Paginator } from "primereact/paginator";
 import { GlobalSearch } from "../../../GlobalSearch";
 import { apiFetch, hasPermission, AuthSession } from "../../../api";
+import { downloadDocumentPdf } from "../../../downloadDocumentPdf";
 import {
   DesktopShell,
   EntityLookupColumn,
@@ -535,12 +536,9 @@ export default function DocumentsView({ currentUser, onLogout }: { currentUser: 
   async function openPdf() {
     if (!selected) return;
     try {
-      const response = await apiFetch(`/api/documentos-comerciais/${selected.id}/pdf`);
-      if (!response.ok) throw new Error(await responseError(response));
-      const blob = await response.blob();
-      window.open(URL.createObjectURL(blob), "_blank", "noopener,noreferrer");
+      await downloadDocumentPdf(selected.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível abrir o PDF.");
+      setError(err instanceof Error ? err.message : "Não foi possível descarregar o PDF.");
     }
   }
 
@@ -785,7 +783,7 @@ function DocumentsList({ deviceClass, documentos, filtered, loading, onColumnFil
   if (deviceClass !== "mobile") {
     const columns: FacDataTableColumn<DocumentoComercial>[] = [
       { body: (doc) => date(doc.dataEmissao), dataType: "date", field: "dataEmissao", filter: true, filterPlaceholder: "Data", header: "Data", sortable: true, style: { width: "7rem" } },
-      { body: (doc) => documentRef(doc), field: "numeroDocumentoCompleto", filter: true, filterPlaceholder: "Documento", header: "Documento", sortable: true, style: { width: "10rem" } },
+      { body: (doc) => <>{doc.tipoDocumentoId === "NC" && <span>Nota de crédito · </span>}{documentRef(doc)}</>, field: "numeroDocumentoCompleto", filter: true, filterPlaceholder: "Documento", header: "Documento", sortable: true, style: { width: "10rem" } },
       { field: "clienteNome", filter: true, filterPlaceholder: "Cliente", header: "Cliente", sortable: true },
       { body: (doc) => money(doc.valorTotal, doc), dataType: "numeric", field: "valorTotal", header: "Total", sortable: true, style: { width: "8rem" } },
       {
@@ -836,7 +834,7 @@ function DocumentsList({ deviceClass, documentos, filtered, loading, onColumnFil
     <div className="fac-documents-mobile-list">
       {filtered.map((doc) => (
         <button className="fac-document-card" key={doc.id} onClick={() => onSelect(doc.id)} type="button">
-          <strong>{documentRef(doc)}</strong>
+          <strong>{doc.tipoDocumentoId === "NC" && "Nota de crédito · "}{documentRef(doc)}</strong>
           <span>{date(doc.dataEmissao)} - {doc.clienteNome}</span>
           <span>{money(doc.valorTotal, doc)}</span>
           <DocumentStatusBadge estado={doc.estado} />
@@ -869,7 +867,7 @@ function DocumentDetail(props: Parameters<typeof DocumentsContent>[0]) {
         <DocumentStatusBadge estado={selected.estado} />
       </div>
       <dl className="fac-documents-definition">
-        <div><dt>Tipo</dt><dd>{selected.tipoDocumentoDescricao ?? selected.tipoDocumentoId}</dd></div>
+        <div><dt>Tipo</dt><dd>{selected.tipoDocumentoId === "NC" ? "Nota de crédito" : selected.tipoDocumentoDescricao ?? selected.tipoDocumentoId}</dd></div>
         <div><dt>Série</dt><dd>{selected.serieDescricao ?? selected.serie}</dd></div>
         <div><dt>Data</dt><dd>{date(selected.dataEmissao)}</dd></div>
         <div><dt>Cliente</dt><dd>{selected.clienteNome}</dd></div>
