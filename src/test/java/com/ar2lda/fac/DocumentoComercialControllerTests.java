@@ -84,6 +84,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 @org.springframework.context.annotation.Import(com.ar2lda.fac.testinfra.FiscalSignatureTestConfiguration.class)
 class DocumentoComercialControllerTests {
+    @org.springframework.test.context.DynamicPropertySource
+    static void isolatedControllerDatabase(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        String url = System.getenv("FAC_TEST_CONTROLLER_DATASOURCE_URL");
+        if (url != null && !url.isBlank()) {
+            registry.add("spring.datasource.url", () -> url);
+        }
+    }
+
     @Autowired private org.springframework.jdbc.core.JdbcTemplate financialIsolationDb;
     @Autowired private jakarta.persistence.EntityManager financialFixtureEntities;
     @Autowired private com.ar2lda.fac.financial.FinancialQueries financialQueries;
@@ -369,7 +377,7 @@ class DocumentoComercialControllerTests {
     }
 
     private void liquidar(Pendente pendente, Cliente clienteDocumento, BigDecimal valorALiquidar, String dataEmissao) throws Exception {
-        mockMvc.perform(post("/documentos-financeiros")
+        mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -852,6 +860,14 @@ class DocumentoComercialControllerTests {
                 .containsExactlyInAnyOrderElementsOf(esperados);
         org.assertj.core.api.Assertions.assertThat(pagina.totalElements()).isEqualTo(3);
         org.assertj.core.api.Assertions.assertThat(pagina.totais().pendente()).isEqualByComparingTo("36.9");
+    }
+
+    @Test
+    void reciboSemIdentidadeDePedidoERecusadoNaApi() throws Exception {
+        mockMvc.perform(post("/documentos-financeiros").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> org.assertj.core.api.Assertions.assertThat(result.getResolvedException())
+                        .isInstanceOf(org.springframework.web.bind.MissingRequestHeaderException.class));
     }
 
     @Test
@@ -2379,7 +2395,7 @@ class DocumentoComercialControllerTests {
         DocumentoComercial documento = documentoRepository.findAll().get(0);
         Pendente pendente = pendenteRepository.findByDocumentoComercialId(documento.getId()).orElseThrow();
 
-        String financeiroLocation = mockMvc.perform(post("/documentos-financeiros")
+        String financeiroLocation = mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -2489,7 +2505,7 @@ class DocumentoComercialControllerTests {
                 .andExpect(jsonPath("$.totais[0].moedaId").value("EUR"))
                 .andExpect(jsonPath("$.totais[0].documentos").value(1))
                 .andExpect(jsonPath("$.totais[0].valorDocumento").value(24.600000))
-                .andExpect(jsonPath("$.totais[0].valorRecebidoAtivo").value(10.000000))
+                .andExpect(jsonPath("$.totais[0].valorRecebidoAtivo").value(9.000000))
                 .andExpect(jsonPath("$.totais[0].valorRecebidoAnulado").value(0))
                 .andExpect(jsonPath("$.totais[0].valorPendente").value(14.600000))
                 .andExpect(jsonPath("$.documentos[0].estado").value("PARCIAL"))
@@ -2558,7 +2574,7 @@ class DocumentoComercialControllerTests {
         mockMvc.perform(get("/pendentes/conta-corrente/clientes/" + cliente.getId() + "/diagnostico"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totais[0].valorRecebidoAtivo").value(0))
-                .andExpect(jsonPath("$.totais[0].valorRecebidoAnulado").value(10.000000))
+                .andExpect(jsonPath("$.totais[0].valorRecebidoAnulado").value(9.000000))
                 .andExpect(jsonPath("$.totais[0].valorPendente").value(0.000000))
                 .andExpect(jsonPath("$.documentos[0].estado").value("ANULADO"))
                 .andExpect(jsonPath("$.documentos[0].movimentos[0].anulado").value(true));
@@ -2582,7 +2598,7 @@ class DocumentoComercialControllerTests {
         Pendente primeiroPendente = pendenteRepository.findByDocumentoComercialId(primeiroDocumentoId).orElseThrow();
         Pendente segundoPendente = pendenteRepository.findByDocumentoComercialId(segundoDocumentoId).orElseThrow();
 
-        String financeiroLocation = mockMvc.perform(post("/documentos-financeiros")
+        String financeiroLocation = mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -2677,7 +2693,7 @@ class DocumentoComercialControllerTests {
         DocumentoComercial documento = documentoRepository.findAll().get(0);
         Pendente pendente = pendenteRepository.findByDocumentoComercialId(documento.getId()).orElseThrow();
 
-        mockMvc.perform(post("/documentos-financeiros")
+        mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -2700,7 +2716,7 @@ class DocumentoComercialControllerTests {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.dataEmissao").value("2026-06-09"));
 
-        mockMvc.perform(post("/documentos-financeiros")
+        mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -2990,7 +3006,7 @@ class DocumentoComercialControllerTests {
         org.assertj.core.api.Assertions.assertThat((BigDecimal)pos.get("original")).isEqualByComparingTo("12.30");
         org.assertj.core.api.Assertions.assertThat(pos.get("nature")).isEqualTo("DEBT");
         var pending=pendenteRepository.findByDocumentoComercialId(id).orElseThrow();
-        mockMvc.perform(post("/documentos-financeiros").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
             .content("""
                 {"clienteId":%d,"tipoDocumentoId":"RCB","serie":"A","dataEmissao":"2026-06-06",
                  "moedaId":"EUR","mPagamentoId":"MDC","emissorId":"EMISSOR",

@@ -239,7 +239,7 @@ class ProjectedFrIntegrationTests extends ProjectedFrFixture {
         http.perform(auth(post(doc(invoice)+"/emitir"),admin).contentType(MediaType.APPLICATION_JSON).content("{\"emissorId\":\"M3ADMIN\"}")).andExpect(status().isOk());
         long pending=db.queryForObject("select id from pendente where id_documento_comercial=?",Long.class,invoice);
         String payload="{\"tipoDocumentoId\":\"HRC\",\"serie\":\"HISTRC\",\"dataEmissao\":\"2026-11-18\",\"dataValor\":\"2026-11-18\",\"clienteId\":"+customer+",\"moedaId\":\"EUR\",\"mPagamentoId\":\"M3P\",\"emissorId\":\"M3ADMIN\",\"linhas\":[{\"pendenteId\":"+pending+",\"valorALiquidar\":12.30,\"descontoPercentual\":0,\"descontoValor\":0}]}";
-        http.perform(auth(post("/documentos-financeiros"),admin).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isCreated());
+        http.perform(auth(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString()),admin).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isCreated());
         authenticate();var attempt=config("HRC");
         assertThatThrownBy(()->configurations.create(attempt)).hasMessageContaining("different external");
         assertThatThrownBy(()->db.execute("select fiscal_claim_identity('HRC','FR',true)")).isInstanceOf(org.springframework.dao.DataAccessException.class);

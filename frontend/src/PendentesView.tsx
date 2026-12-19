@@ -9,7 +9,7 @@ import { money as formatMoney } from "./ui/tuuli/format";
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type PendingSummaryValue = { moedaId: string; quantidade: number; quantidadeAbertos: number; valorDocumento: number; valorPendente: number };
 type CurrentAccountPage = Page<Pendente> & { number: number; size: number; totais: PendingSummaryValue[] };
-type ClientAccount = { clienteId: number; clienteNome: string; totais: { moedaId: string; valorPendente: number }[]; alertas: string[]; documentos: { pendenteId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; estado: string; moedaId: string; valorDocumento: number; valorPendente: number; movimentos: { documentoFinanceiroId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; dataEmissao: string; anulado: boolean; valorALiquidar: number; descontoValor: number; valorLiquido: number; novoValorPendente: number }[] }[] };
+type ClientAccount = { clienteId: number; clienteNome: string; totais: { moedaId: string; valorPendente: number; creditoDisponivel: number; saldoLiquido: number }[]; alertas: string[]; documentos: { pendenteId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; estado: string; moedaId: string; valorDocumento: number; valorPendente: number; movimentos: { documentoFinanceiroId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; dataEmissao: string; anulado: boolean; valorALiquidar: number; descontoValor: number; valorLiquido: number; novoValorPendente: number }[] }[] };
 type Pendente = {
   id: number;
   documentoComercialId: number;
@@ -91,6 +91,14 @@ type ReceiptForm = {
 };
 type Allocations = Record<number, string>;
 type ReceiptPostAction = "DETAIL" | "PDF";
+type PendingReceiptRequest = { id: string; payload: unknown; postAction: ReceiptPostAction; snapshot?: { form: ReceiptForm; allocations: Allocations; cliente: Cliente } };
+function pendingReceiptStorageKey() { return `tuuli:recebimento-pendente:${getAuthSession()?.codigo ?? "sem-utilizador"}`; }
+function readPendingReceipt(): PendingReceiptRequest | null {
+  const value = localStorage.getItem(pendingReceiptStorageKey());
+  if (!value) return null;
+  try { const parsed = JSON.parse(value) as PendingReceiptRequest; return parsed.id && parsed.payload ? parsed : null; }
+  catch { return null; }
+}
 
 const PENDENTE_COLUMNS: ConfigurableColumn[] = [
   { key: "documento", label: "Documento", visible: true }, { key: "cliente", label: "Cliente", visible: true },
@@ -123,6 +131,9 @@ export default function PendentesView() {
   const receiptEditorRef = useRef<HTMLElement | null>(null);
   const newReceiptButtonRef = useRef<HTMLButtonElement | null>(null);
   const receiptSubmittingRef = useRef(false);
+  const [pendingReceipt, setPendingReceipt] = useState<PendingReceiptRequest | null>(readPendingReceipt);
+  const [receiptConflict, setReceiptConflict] = useState<{ motivo: string; estado: string; recibo: DocumentoFinanceiro | null } | null>(null);
+  const [receiptConflictAcknowledged, setReceiptConflictAcknowledged] = useState(false);
   const receiptPendentesRequestRef = useRef(0);
   const [listPendentes, setListPendentes] = useState<Pendente[]>([]);
   const [accountClientId, setAccountClientId] = useState<number | null>(null);
@@ -411,8 +422,10 @@ export default function PendentesView() {
       setSelectedReceiptClient(null);
       setClientSearch("");
       setReceiptOpen(true);
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível preparar o recebimento.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -639,55 +652,113 @@ export default function PendentesView() {
     });
   }
 
-  async function issueReceipt(postAction: ReceiptPostAction = "DETAIL") {
+  async function submitReceiptRequest(attempt: PendingReceiptRequest) {
     if (receiptSubmittingRef.current) return;
-    const validation = validateReceipt(form, receiptPendentes, allocations, isRc);
-    if (validation) {
-      setMessage(validation);
-      return;
-    }
-    const cliente = receiptCliente;
-    const pdfMessage = postAction === "PDF" ? " O PDF será aberto após a emissão." : "";
-    if (!window.confirm(`Confirmar a emissão deste recibo de ${formatMoney(receiptTarget)} ${form.moedaId} para ${cliente?.nome ?? form.clienteId}? Após a emissão, o documento deixa de poder ser editado.${pdfMessage}`)) return;
     receiptSubmittingRef.current = true;
     setReceiptSubmitting(true);
     setLoading(true);
     setMessage(null);
     try {
-      const created = await sendJson<DocumentoFinanceiro>("/api/documentos-financeiros", {
-        tipoDocumentoId: form.tipoDocumentoId,
-        serie: form.serie,
-        dataEmissao: form.dataEmissao,
-        dataValor: isRc ? (form.differentValueDate ? form.dataValor : form.dataEmissao) : null,
-        clienteId: Number(form.clienteId),
-        moedaId: form.moedaId,
-        mPagamentoId: form.mPagamentoId,
-        dataHoraOperacao: null,
-        emissorId: form.emissorId,
-        observacoes: blankToNull(form.observacoes),
-        linhas: allocatedLines.map(({ pendente, amount }) => ({
-          pendenteId: pendente.id,
-          valorALiquidar: amount,
-          descontoPercentual: 0,
-          descontoValor: 0
-        }))
+      const response = await apiFetch("/api/documentos-financeiros", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.id },
+        body: JSON.stringify(attempt.payload)
       });
+      let created: DocumentoFinanceiro;
+      if (!response.ok) {
+        const reason = await responseError(response);
+        if (response.status === 409) {
+          const status = await apiFetch(`/api/documentos-financeiros/pedidos/${attempt.id}/consultar`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(attempt.payload)
+          });
+          if (!status.ok) throw new Error("Não foi possível confirmar o pedido. Mantém-se bloqueado para evitar duplicação.");
+          const result = await status.json() as { estado: string; recibo: DocumentoFinanceiro | null };
+          if (result.estado === "CONFIRMADO" && result.recibo) created = result.recibo;
+          else {
+            setReceiptConflict({ motivo: reason, estado: result.estado, recibo: result.recibo });
+            setReceiptConflictAcknowledged(false);
+            throw new Error(reason);
+          }
+        } else {
+          if ([400, 404, 422].includes(response.status)) {
+            localStorage.removeItem(pendingReceiptStorageKey());
+            setPendingReceipt(null);
+          }
+          throw new Error(reason);
+        }
+      } else created = await response.json() as DocumentoFinanceiro;
+      localStorage.removeItem(pendingReceiptStorageKey());
+      setPendingReceipt(null);
+      setReceiptConflict(null);
       closeReceipt();
       setNotice(`${financialReference(created)} emitido por ${formatMoney(created.valorPagamentoLiquido)} ${created.moedaId}. Pendentes atualizados.`);
       await loadTesouraria();
       await loadContaCorrente();
       await loadFinanceiros();
       await openFinancialDetail(created);
-      if (postAction === "PDF") {
-        await openFinancialPdf(created);
-      }
+      if (attempt.postAction === "PDF") await openFinancialPdf(created);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível emitir o recebimento.");
+      setMessage(error instanceof Error ? error.message : "Não foi possível confirmar o recebimento.");
     } finally {
       receiptSubmittingRef.current = false;
       setReceiptSubmitting(false);
       setLoading(false);
     }
+  }
+
+  async function correctRejectedReceipt() {
+    if (!pendingReceipt || !receiptConflict || receiptSubmittingRef.current
+        || !["NAO_REGISTADO", "OUTRO_PEDIDO"].includes(receiptConflict.estado)
+        || (receiptConflict.estado === "OUTRO_PEDIDO" && !receiptConflictAcknowledged)) return;
+    if (!receiptOpen) {
+      const snapshot = pendingReceipt.snapshot;
+      if (!snapshot) {
+        setMessage("Os dados guardados não permitem recuperar o formulário. Consulte o responsável antes de continuar.");
+        return;
+      }
+      let pendentesAtuais: Pendente[];
+      try {
+        pendentesAtuais = await fetchJson<Pendente[]>(`/api/pendentes/clientes/${snapshot.cliente.id}/abertos`);
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Não foi possível recuperar os pendentes do cliente.");
+        return;
+      }
+      if (!await openReceipt()) return;
+      setSelectedReceiptClient(snapshot.cliente);
+      setForm(snapshot.form);
+      setPendentes(pendentesAtuais);
+      setAllocations(snapshot.allocations);
+      setManualReceiptValue(true);
+    }
+    localStorage.removeItem(pendingReceiptStorageKey());
+    setPendingReceipt(null);
+    setReceiptConflict(null);
+    setMessage("Pedido recusado. Confirme a lista de recibos antes de corrigir e voltar a emitir.");
+  }
+
+  async function issueReceipt(postAction: ReceiptPostAction = "DETAIL") {
+    if (receiptSubmittingRef.current) return;
+    if (pendingReceipt) {
+      setMessage("Existe um pedido de recibo por confirmar. Recupera esse pedido antes de iniciar outro.");
+      return;
+    }
+    const validation = validateReceipt(form, receiptPendentes, allocations, isRc);
+    if (validation) { setMessage(validation); return; }
+    const cliente = receiptCliente;
+    const pdfMessage = postAction === "PDF" ? " O PDF será aberto após a emissão." : "";
+    if (!window.confirm(`Confirmar a emissão deste recibo de ${formatMoney(receiptTarget)} ${form.moedaId} para ${cliente?.nome ?? form.clienteId}? Após a emissão, o documento deixa de poder ser editado.${pdfMessage}`)) return;
+    const payload = {
+      tipoDocumentoId: form.tipoDocumentoId, serie: form.serie, dataEmissao: form.dataEmissao,
+      dataValor: isRc ? (form.differentValueDate ? form.dataValor : form.dataEmissao) : null,
+      clienteId: Number(form.clienteId), moedaId: form.moedaId, mPagamentoId: form.mPagamentoId,
+      dataHoraOperacao: null, emissorId: form.emissorId, observacoes: blankToNull(form.observacoes),
+      linhas: allocatedLines.map(({ pendente, amount }) => ({ pendenteId: pendente.id, valorALiquidar: amount, descontoPercentual: 0, descontoValor: 0 }))
+    };
+    const attempt: PendingReceiptRequest = { id: crypto.randomUUID(), payload, postAction, ...(cliente ? { snapshot: { form, allocations, cliente } } : {}) };
+    try { localStorage.setItem(pendingReceiptStorageKey(), JSON.stringify(attempt)); }
+    catch { setMessage("Não foi possível guardar a referência do pedido. A emissão não foi iniciada."); return; }
+    setPendingReceipt(attempt);
+    await submitReceiptRequest(attempt);
   }
 
   async function annulFinancial(documento: DocumentoFinanceiro) {
@@ -771,6 +842,7 @@ export default function PendentesView() {
   return <>
     {notice && <div className="fac-editor-message" role="status"><p>{notice}</p></div>}
     {message && <p className="fac-message">{message}</p>}
+    {pendingReceipt && <div className="fac-editor-message" role="alert">{receiptConflict ? <><p>O pedido foi recusado: {receiptConflict.motivo}.</p>{receiptConflict.estado === "OUTRO_PEDIDO" && receiptConflict.recibo && <><p>A chave pertence a {financialReference(receiptConflict.recibo)}, de {formatMoney(receiptConflict.recibo.valorPagamentoLiquido)} {receiptConflict.recibo.moedaId}, cliente {receiptConflict.recibo.clienteId}, emitido em {datePt(receiptConflict.recibo.dataEmissao)} ({receiptConflict.recibo.anulado ? "anulado" : "activo"}). Confira esse recibo antes de prosseguir.</p><label><input type="checkbox" checked={receiptConflictAcknowledged} onChange={(event) => setReceiptConflictAcknowledged(event.target.checked)} /> Confirmei que este recibo não corresponde ao pagamento que pretendo registar.</label></>}{receiptConflict.estado === "NAO_REGISTADO" && <p>Não foi registado um recibo para este pedido. A chave foi encerrada e não pode ser usada para emitir.</p>}{receiptConflict.estado === "INDETERMINADO" && <p>Não foi possível verificar o recibo. Contacte o responsável; o pedido mantém-se bloqueado.</p>}{["NAO_REGISTADO", "OUTRO_PEDIDO"].includes(receiptConflict.estado) && <button className="fac-soft-button" disabled={receiptSubmitting || (receiptConflict.estado === "OUTRO_PEDIDO" && !receiptConflictAcknowledged)} onClick={() => void correctRejectedReceipt()} type="button">Corrigir pedido recusado</button>}</> : <><p>Há um pedido de recibo por confirmar. Recupera o resultado antes de iniciar outro recebimento.</p><button className="fac-soft-button" disabled={receiptSubmitting} onClick={() => void submitReceiptRequest(pendingReceipt)} type="button">Recuperar pedido de recibo</button></>}</div>}
 
     {!receiptOpen && !selectedFinanceiroId && <div className="tuuli-v2-page tuuli-receipts-page">
       <section className="tuuli-receipts-context" aria-label="Contexto de recebimentos">
@@ -824,7 +896,7 @@ export default function PendentesView() {
         {accountError && <p role="alert">{accountError} <button type="button" onClick={() => void loadClientAccount(accountClientId)}>Tentar novamente</button></p>}
         {!account && !accountError && <p role="status">A carregar conta do cliente...</p>}
         {account && <>
-          {account.totais.map(total => <p key={total.moedaId}>Total em dívida: <strong>{formatMoney(total.valorPendente)} {total.moedaId}</strong></p>)}
+          {account.totais.map(total => <div key={total.moedaId}><p>Total em dívida: <strong>{formatMoney(total.valorPendente)} {total.moedaId}</strong></p><p>Crédito disponível: <strong>{formatMoney(total.creditoDisponivel)} {total.moedaId}</strong></p><p>Saldo líquido: <strong>{formatMoney(total.saldoLiquido)} {total.moedaId}</strong></p></div>)}
           {account.alertas.map((alerta, index) => <p role="alert" key={index}>{alerta}</p>)}
           {account.documentos.map(documento => <div key={documento.pendenteId}>
             <h3>{documento.tipoDocumentoId} {documento.serie}/{documento.numeroDocumento} — {documento.estado}</h3>

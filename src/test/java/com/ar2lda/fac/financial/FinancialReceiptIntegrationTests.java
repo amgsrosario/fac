@@ -27,6 +27,13 @@ class FinancialReceiptIntegrationTests {
     @Autowired DocumentoFinanceiroService legacy;
     @Autowired DocumentoComercialService commercial;
     @Autowired JdbcTemplate db;
+    @Autowired PendenteService pendenteService;
+    @Autowired ListagensService listagensService;
+    @Autowired ExtratoClienteService extratoClienteService;
+    @Autowired com.ar2lda.fac.reporting.pendentes.PendentesPdfExporter pendentesPdf;
+    @Autowired com.ar2lda.fac.reporting.pendentes.PendentesExcelExporter pendentesExcel;
+    @Autowired com.ar2lda.fac.reporting.extrato.ExtratoClientePdfExporter extratoPdf;
+    @Autowired com.ar2lda.fac.reporting.extrato.ExtratoClienteExcelExporter extratoExcel;
     @Autowired org.springframework.transaction.PlatformTransactionManager tx;
     @Autowired UtilizadorRepository users;
     @SpyBean FinancialCore core;
@@ -46,11 +53,17 @@ class FinancialReceiptIntegrationTests {
         db.update("insert into empresa(id,nome,nif,morada,id_codpostal,localidade,id_pais,capital_social,matricula_registo_comercial,cae,descricao_cae,email) values(1,'Teste','500000000','Rua','1000-020','Lisboa','PT',0,'Registo','00000','Teste','b1@fac.test') on conflict do nothing");
         com.ar2lda.fac.testinfra.GovernedTypeFixtures.publishSynthetic(db);
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal,fiscal_catalog_code,fiscal_catalog_revision) values('BFT','FT Teste',2,1,1,'FT','FT',9000001),('BRC','RC Teste',3,1,2,'RC',null,null) on conflict do nothing");
-        if(users.findById("B1_EMISSOR").isEmpty()) users.save(new Utilizador("B1_EMISSOR","Teste","b1@fac.test","$2a$10$123456789012345678901uZVXKMcIlbsK8PL5kN1l4I2zxIlW85ee",false));
+        ensureFixtureOperator("B1_EMISSOR","Teste","b1@fac.test");
         client=db.queryForObject("select nextval('cliente_id_seq')",Long.class);
         db.update("insert into cliente(id,nome,morada,id_codpostal,nif,id_moeda,id_riva,id_transporte,id_pais) values(?,'Teste','Rua','1000-020',?,'EUR','CON','B1T','PT')",client,Long.toString(900000000+client));
         serie=key().substring(0,8);
         db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('BRC',?,'Teste',0,'B1RC','2026-01-01'),('BFT',?,'Teste',0,'B1FT','2026-01-01')",serie,serie);
+    }
+    private void ensureFixtureOperator(String code,String name,String email) {
+        if(users.findById(code).isPresent()) return;
+        var user=new Utilizador(code,name,email,"$2a$10$123456789012345678901uZVXKMcIlbsK8PL5kN1l4I2zxIlW85ee",false);
+        user.setPapel(com.ar2lda.fac.model.PapelUtilizador.OPERADOR);
+        users.save(user);
     }
     Debt debt(String amount) { return debt(amount,true); }
     Debt debt(String amount,boolean originate) {
@@ -81,6 +94,63 @@ class FinancialReceiptIntegrationTests {
     DocumentoFinanceiroCreateDto request(Debt d,String amount) { return request(LocalDate.of(2026,2,1),List.of(line(d,amount))); }
     long count(String table) { return db.queryForObject("select count(*) from "+table,Long.class); }
     long numerator() { return db.queryForObject("select numerador from serie where id_tipo_documento='BRC' and serie=?",Long.class,serie); }
+    @Test void legacyReceiptSameRequestConcurrentReplayAndRollback() throws Exception {
+        var d=debt("123",false); var dto=request(d,"50"); var requestId=UUID.randomUUID();
+        long before=count("documento_financeiro");
+        doThrow(new IllegalStateException("falha antes de confirmar"))
+                .when(audit).registarComo(any(),anyString(),anyLong(),any(),any(),anyString(),anyString(),anyString());
+        try { assertThatThrownBy(()->legacy.createIdempotent(requestId,dto)).hasMessageContaining("falha antes de confirmar"); }
+        finally { reset(audit); }
+        assertThat(count("documento_financeiro")).isEqualTo(before);
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,d.pending())).isEqualByComparingTo("123");
+        var pool=Executors.newFixedThreadPool(2);var inicio=new CountDownLatch(1);
+        try {
+            Callable<DocumentoFinanceiroDto> action=()-> { inicio.await(); return legacy.createIdempotent(requestId,dto); };
+            var a=pool.submit(action);var b=pool.submit(action);inicio.countDown();
+            assertThat(a.get(15,TimeUnit.SECONDS).id()).isEqualTo(b.get(15,TimeUnit.SECONDS).id());
+        } finally {pool.shutdownNow();}
+        assertThat(count("documento_financeiro")).isEqualTo(before+1);
+        assertThat(db.queryForObject("select count(*) from recibo_pedido_idempotente where id=?",Long.class,requestId)).isEqualTo(1);
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,d.pending())).isEqualByComparingTo("73");
+        assertThatThrownBy(()->legacy.createIdempotent(requestId,request(d,"20")))
+                .isInstanceOf(com.ar2lda.fac.exception.ConflictException.class);
+        assertThat(count("documento_financeiro")).isEqualTo(before+1);
+    }
+
+    @Test void receiptRequestLookupDistinguishesConfirmedOtherAndUnregistered() {
+        var d=debt("100",false); var id=UUID.randomUUID();
+        var original=request(d,"30"); var receipt=legacy.createIdempotent(id,original);
+        var same=legacy.consultarPedido(id,original);
+        assertThat(same.estado()).isEqualTo("CONFIRMADO"); assertThat(same.recibo().id()).isEqualTo(receipt.id());
+        var other=legacy.consultarPedido(id,request(d,"20"));
+        assertThat(other.estado()).isEqualTo("OUTRO_PEDIDO"); assertThat(other.recibo().id()).isEqualTo(receipt.id());
+        var missingId=UUID.randomUUID(); var missing=legacy.consultarPedido(missingId,original);
+        assertThat(missing.estado()).isEqualTo("NAO_REGISTADO"); assertThat(missing.recibo()).isNull();
+        assertThatThrownBy(()->legacy.createIdempotent(missingId,original)).hasMessageContaining("encerrado sem emissão");
+        assertThatThrownBy(()->db.update("delete from recibo_pedido_encerrado where id=?",missingId)).hasStackTraceContaining("imutável");
+        assertThat(db.queryForObject("select count(*) from recibo_pedido_idempotente where id in (?,?)",Long.class,id,missingId)).isEqualTo(1);
+        ensureFixtureOperator("B1_OTHER","Outro","b1-other@fac.test");
+        var actor=new DocumentoFinanceiroCreateDto("BRC",serie,original.dataEmissao(),client,"EUR","B1P",null,"B1_OTHER",null,original.linhas());
+        var denied=legacy.consultarPedido(id,actor);
+        assertThat(denied.estado()).isEqualTo("INDETERMINADO"); assertThat(denied.recibo()).isNull();
+    }
+
+    @Test void lateReceiptRetryCannotRaceAnUnregisteredRequestClosure() throws Exception {
+        var d=debt("100",false); var id=UUID.randomUUID(); var dto=request(d,"30");
+        var start=new CountDownLatch(1); var pool=Executors.newFixedThreadPool(2);
+        try {
+            var lookup=pool.submit(()->{start.await(); return legacy.consultarPedido(id,dto).estado();});
+            var issue=pool.submit(()->{start.await(); try { legacy.createIdempotent(id,dto); return "CRIADO"; }
+                catch (com.ar2lda.fac.exception.ConflictException rejected) { return "ENCERRADO"; }});
+            start.countDown(); String state=lookup.get(20,TimeUnit.SECONDS), emission=issue.get(20,TimeUnit.SECONDS);
+            assertThat((state.equals("CONFIRMADO") && emission.equals("CRIADO")) ||
+                    (state.equals("NAO_REGISTADO") && emission.equals("ENCERRADO"))).isTrue();
+            long docs=db.queryForObject("select count(*) from recibo_pedido_idempotente where id=?",Long.class,id);
+            long fences=db.queryForObject("select count(*) from recibo_pedido_encerrado where id=?",Long.class,id);
+            assertThat(docs+fences).isEqualTo(1);
+        } finally {pool.shutdownNow();}
+    }
+
     @Test void partialMultipleSuccessiveReceiptsAndDocumentaryEffect() {
         var a=debt("100");var b=debt("50");
         var receipt=issuer.issue(key(),request(LocalDate.of(2026,2,1),List.of(line(b,"20"),line(a,"30"))));
@@ -196,7 +266,7 @@ class FinancialReceiptIntegrationTests {
     }
     @Test void existingOtherCustomerAndActorCannotReuseRequestContext() {
         var d=debt("10");String k=key();issuer.issue(k,request(d,"1"));
-        users.save(new Utilizador("B1_OTHER","Outro","b1-other@fac.test","$2a$10$123456789012345678901uZVXKMcIlbsK8PL5kN1l4I2zxIlW85ee",false));
+        ensureFixtureOperator("B1_OTHER","Outro","b1-other@fac.test");
         var req=request(d,"1");var actor=new DocumentoFinanceiroCreateDto("BRC",serie,req.dataEmissao(),client,"EUR","B1P",null,"B1_OTHER",null,req.linhas());
         assertThatThrownBy(()->issuer.issue(k,actor)).isInstanceOf(RuntimeException.class).hasMessageContaining("context");
         long other=db.queryForObject("insert into cliente(nome,morada,id_codpostal,nif,id_moeda,id_riva,id_transporte,id_pais) values('Outro','Rua','1000-020',?,'EUR','CON','B1T','PT') returning id",Long.class,key().substring(0,20));
@@ -691,27 +761,68 @@ class FinancialReceiptIntegrationTests {
                 .isEqualByComparingTo("100");
     }
 
-    /** Laboratory-only fixture: neither this insert nor these tests constitute NC issuance. */
+    /** Fixture sintética com referência, linhas e prova documental simulada; não é emissão assinada. */
+    private Debt ncDebt(String amount) {
+        String sourceSerie="S"+serie;
+        db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal,fiscal_catalog_code,fiscal_catalog_revision) values('FT','FT teste',2,1,1,'FT','FT',9000001) on conflict do nothing");
+        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FT',?,'Teste',0,'NCTFT','2026-01-01') on conflict do nothing",sourceSerie);
+        long n=++invoiceSequence;
+        long doc=db.queryForObject("""
+            insert into documento_comercial(id_tipo_documento,serie,numero_documento,estado,data_emissao,id_cliente,
+              id_armazem_carga,id_moeda,id_riva,id_ppagamento,id_transporte,cliente_nome,cliente_nif,cliente_morada,
+              cliente_cod_postal,cliente_pais,data_carga,carga_nome,carga_morada,carga_cod_postal,carga_localidade,carga_pais,
+              data_vencimento,valor_total,numero_documento_completo)
+            values('FT',?,?,'EMITIDO','2026-01-01',?,'B1A','EUR','CON','P30','B1T','Teste','999999990','Rua',
+              '1000-020','PT','2026-01-01','Teste','Rua','1000-020','Lisboa','PT','2026-01-31',?,?) returning id
+            """,Long.class,sourceSerie,n,client,m(amount),"FT "+sourceSerie+"/"+n);
+        long pending=db.queryForObject("""
+            insert into pendente(id_documento_comercial,id_cliente,id_tipo_documento,numero_documento,serie_documento,
+              valor_documento,valor_pendente,data_documento,data_vencimento,id_moeda)
+            values(?,?,'FT',?,?,?,?,'2026-01-01','2026-01-31','EUR') returning id
+            """,Long.class,doc,client,n,sourceSerie,m(amount),m(amount));
+        return new Debt(doc,pending,0);
+    }
+
     private long laboratoryCredit(Debt source, String value) {
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal) values('NC','NC teste',2,1,2,'NC') on conflict do nothing");
-        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('NC',?,'Teste',0,'NCT','2026-01-01')",serie);
+        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('NC','NC26','Teste',0,'NCT','2026-01-01') on conflict do nothing");
         long note=db.queryForObject("""
                 insert into documento_comercial(id_tipo_documento,serie,numero_documento,estado,data_emissao,id_cliente,
                 id_armazem_carga,id_moeda,id_riva,id_ppagamento,id_transporte,cliente_nome,cliente_nif,cliente_morada,
                 cliente_cod_postal,cliente_pais,data_carga,carga_nome,carga_morada,carga_cod_postal,carga_localidade,carga_pais,
                 data_vencimento,valor_total,numero_documento_completo)
-                values('NC',?,1,'EMITIDO','2026-01-01',?,'B1A','EUR','CON','P30','B1T','Teste','999999990','Rua',
+                values('NC','NC26',?,'RASCUNHO','2026-01-01',?,'B1A','EUR','CON','P30','B1T','Teste','999999990','Rua',
                 '1000-020','PT','2026-01-01','Teste','Rua','1000-020','Lisboa','PT','2026-01-31',?,?) returning id
-                """,Long.class,serie,client,m(value),"NC "+serie+"/1");
-        db.update("insert into nc_credito(documento_nc_id,documento_origem_id,cliente_id,moeda_id,valor) values (?,?,?,'EUR',?)",
-                note,source.document(),client,m(value));
+                """,Long.class,client,client,m(value),"NC NC26/"+client);
+        String invoice=db.queryForObject("select numero_documento_completo from documento_comercial where id=?",String.class,source.document());
+        db.update("insert into nc_referencia values (?,?,?,'2026-01-01','Correcção sintética')",note,source.document(),invoice);
+        long family=db.queryForObject("insert into familia(descricao) values ('Teste NC') returning id",Long.class);
+        String article="A"+key().replace("-","").substring(0,12).toUpperCase();
+        String tax=db.queryForObject("select id from tipotaxaiva order by id limit 1",String.class);
+        db.update("insert into artigo(codigo,descricao,unidade,id_familia,id_iva_compra,id_iva_venda,pvp,tipo_artigo) values (?,'Teste','UN',?,?,?,100,'ARTIGO')",article,family,tax,tax);
+        long original=ncFixtureLine(source.document(),article,tax,m("100")), line=ncFixtureLine(note,article,tax,m(value));
+        db.update("insert into nc_linha_origem_rascunho values (?,?,?)",note,line,original);
+        new org.springframework.transaction.support.TransactionTemplate(tx).executeWithoutResult(status -> {
+            db.update("insert into demo_saft_signature_evidence(documento_id,numero_documento,key_version,public_key,signed_bytes,signature,line_facts,envelope,envelope_signature) values (?,?,'1',decode('00','hex'),decode('00','hex'),decode('00','hex'),'[]'::jsonb,decode('00','hex'),decode('00','hex'))",note,"NC NC26/"+client);
+            db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
+            new NotaCreditoLedger(db).registarCredito(note,source.document());
+        });
         return note;
+    }
+
+    private long ncFixtureLine(long document,String article,String tax,BigDecimal value) {
+        return db.queryForObject("""
+            insert into linha_documento_comercial(id_documento_comercial,numero_linha,id_artigo,descricao,quantidade,preco_unitario,
+              valor_bruto,tipo_desconto,desconto,valor_desconto,valor_linha,id_tipo_taxa_iva,percentagem_iva,artigo_codigo,
+              tipo_taxa_iva_codigo,base_tributavel,valor_imposto,total_linha,fiscal_tratamento_liquidacao,fiscal_misencao_codigo,fiscal_fundamento)
+            values (?,1,?,'Teste',1,?,?,'VALOR',0,0,?,?,0,?,'ISENTA',?,0,?,'NORMAL','M07','Isenção sintética') returning id
+            """,Long.class,document,article,value,value,value,tax,article,value,value);
     }
 
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalNoteWithCreditCannotBeCancelledWithoutReversal() {
-        var source=debt("100");
+        var source=ncDebt("100");
         long note=laboratoryCredit(source,"60");
         assertThatThrownBy(()->db.update("update documento_comercial set estado='ANULADO',anulado=true where id=?",note))
                 .hasStackTraceContaining("NC com crédito registado exige estorno próprio");
@@ -722,7 +833,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalOriginalApplicationCannotBeReusedAsCustomerCredit() {
-        var source=debt("100"); var destination=debt("100");
+        var source=ncDebt("100"); var destination=debt("100");
         long note=laboratoryCredit(source,"60");
         long receiptsBefore=count("documento_financeiro");
         new org.springframework.transaction.support.TransactionTemplate(tx).executeWithoutResult(status->{
@@ -744,7 +855,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalOriginalApplicationRequiresAtomicBalanceAndCannotFollowCompensation() {
-        var source=debt("100"); var destination=debt("100"); long note=laboratoryCredit(source,"60");
+        var source=ncDebt("100"); var destination=debt("100"); long note=laboratoryCredit(source,"60");
         assertThatThrownBy(()->new org.springframework.transaction.support.TransactionTemplate(tx).execute(status->{
             db.update("insert into nc_aplicacao_origem values (?,?,40,100,60)",note,source.pending());
             throw new IllegalStateException("falha simulada após aplicação");
@@ -765,7 +876,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalOriginApplicationAndCompensationCannotOverconsumeConcurrently() throws Exception {
-        var source=debt("100"); var destination=debt("100"); long note=laboratoryCredit(source,"60");
+        var source=ncDebt("100"); var destination=debt("100"); long note=laboratoryCredit(source,"60");
         var ledger=new NotaCreditoLedger(db);
         var outcomes=concurrent(
                 ()->new org.springframework.transaction.support.TransactionTemplate(tx).execute(status->{
@@ -787,9 +898,9 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalInvoiceWithCreditApplicationCannotBeCancelledWithoutReversal() {
-        var source=debt("100"); long note=laboratoryCredit(source,"60");
+        var source=ncDebt("100"); long note=laboratoryCredit(source,"60");
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal,fiscal_catalog_code,fiscal_catalog_revision) values('FT','FT teste',2,1,1,'FT','FT',9000001) on conflict do nothing");
-        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FT',?,'Teste',0,'NCTFT','2026-01-01')",serie);
+        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FT',?,'Teste',0,'NCTFT','2026-01-01') on conflict do nothing",serie);
         long invoice=laboratoryCommercialDocument("FT","EMITIDO");
         long pending=db.queryForObject("""
                 insert into pendente(id_documento_comercial,id_cliente,id_tipo_documento,numero_documento,serie_documento,
@@ -814,9 +925,9 @@ class FinancialReceiptIntegrationTests {
     void experimentalInvoiceCancellationFirstBlocksCompensation() throws Exception { checkCompensationCancellationOrder(false); }
 
     private void checkCompensationCancellationOrder(boolean compensateFirst) throws Exception {
-        var source=debt("100"); long note=laboratoryCredit(source,"60");
+        var source=ncDebt("100"); long note=laboratoryCredit(source,"60");
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal,fiscal_catalog_code,fiscal_catalog_revision) values('FT','FT teste',2,1,1,'FT','FT',9000001) on conflict do nothing");
-        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FT',?,'Teste',0,'NCTFT','2026-01-01')",serie);
+        db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FT',?,'Teste',0,'NCTFT','2026-01-01') on conflict do nothing",serie);
         long invoice=laboratoryCommercialDocument("FT","EMITIDO");
         long pending=db.queryForObject("""
                 insert into pendente(id_documento_comercial,id_cliente,id_tipo_documento,numero_documento,serie_documento,
@@ -878,7 +989,7 @@ class FinancialReceiptIntegrationTests {
                 .hasStackTraceContaining("apenas pode ser alterada enquanto a NC é rascunho");
     }
 
-    private long laboratoryCommercialDocument(String type, String state) {
+    long laboratoryCommercialDocument(String type, String state) {
         return laboratoryCommercialDocument(type,state,1);
     }
 
@@ -913,7 +1024,7 @@ class FinancialReceiptIntegrationTests {
         assertThat(db.queryForObject("select count(*) from nc_linha_origem_rascunho where linha_nc_id=?",Long.class,rectification)).isEqualTo(1);
     }
 
-    private long laboratoryLine(long document,String article,String tax) {
+    long laboratoryLine(long document,String article,String tax) {
         return db.queryForObject("""
                 insert into linha_documento_comercial(id_documento_comercial,numero_linha,id_artigo,descricao,quantidade,
                 preco_unitario,valor_bruto,tipo_desconto,desconto,valor_desconto,valor_linha,id_tipo_taxa_iva,percentagem_iva)
@@ -1007,12 +1118,14 @@ class FinancialReceiptIntegrationTests {
 
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_COMMIT_LAB",matches="true")
-    void experimentalNcCommitRequiresEvidenceAllLinesAndOriginReduction() {
+    void experimentalNcCommitRequiresEvidenceAndExplicitCompensation() throws Exception {
+        String serieRecibo=serie;
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal,fiscal_catalog_code,fiscal_catalog_revision) values('FT','FT teste',2,1,1,'FT','FT',9000001) on conflict do nothing");
         db.update("insert into tipodocumento(id,descricao,area_gestao,entidade,sinal_contabilistico,codigo_fiscal) values('NC','NC teste',2,1,2,'NC') on conflict do nothing");
         serie="NC26";
         db.update("insert into serie(id_tipo_documento,serie,nome,numerador,codigo_at,data_codigo_at) values('FT',?,'Teste',0,'NCTFT','2026-01-01'),('NC',?,'Teste',0,'NCTNC','2026-01-01') on conflict do nothing",serie,serie);
-        long invoice=laboratoryCommercialDocument("FT","EMITIDO",client), note=laboratoryCommercialDocument("NC","RASCUNHO",client);
+        long invoice=laboratoryCommercialDocument("FT","RASCUNHO",client), note=laboratoryCommercialDocument("NC","RASCUNHO",client);
+        db.update("update documento_comercial set valor_total=123,estado='EMITIDO' where id=?",invoice);
         db.update("update documento_comercial set valor_total=36.9 where id=?",note);
         long pending=db.queryForObject("""
                 insert into pendente(id_documento_comercial,id_cliente,id_tipo_documento,numero_documento,serie_documento,
@@ -1047,16 +1160,6 @@ class FinancialReceiptIntegrationTests {
         assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
         assertThat(db.queryForObject("select count(*) from demo_saft_signature_evidence where documento_id=?",Long.class,note)).isZero();
         assertThatThrownBy(()->transaction.execute(status->{
-            db.update(evidence,note,noteNumber);
-            db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
-            db.update("insert into nc_credito values (?,?,?,'EUR',36.9)",note,invoice,client);
-            db.update("insert into nc_rectificacao_linha values (?,?,?,0,30,6.9)",note,rectification,original);
-            db.execute("set constraints nc_credito_integridade_commit immediate"); return null;
-        })).hasStackTraceContaining("Redução da factura de origem não corresponde ao crédito emitido");
-        assertThat(db.queryForObject("select estado from documento_comercial where id=?",String.class,note)).isEqualTo("RASCUNHO");
-        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
-        assertThat(db.queryForObject("select count(*) from nc_credito where documento_nc_id=?",Long.class,note)).isZero();
-        assertThatThrownBy(()->transaction.execute(status->{
             db.update("update linha_documento_comercial set percentagem_iva=22 where id=?",rectification);
             db.update(evidence,note,noteNumber);
             db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
@@ -1072,6 +1175,52 @@ class FinancialReceiptIntegrationTests {
             db.update("update documento_comercial set estado='EMITIDO',qr_payload_version='TUULI-DEMO-1',qr_payload=? where id=?","TUULI-DEMO-1\n{\"signature\":\"AA==\"}",note);
             new NotaCreditoLedger(db).registarCredito(note,invoice);
         });
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
+        assertThat(db.queryForObject("select count(*) from nc_aplicacao_origem where documento_nc_id=?",Long.class,note)).isZero();
+        assertThat(db.queryForObject("select valor from nc_credito where documento_nc_id=?",BigDecimal.class,note)).isEqualByComparingTo("36.90");
+        var antes=pendenteService.diagnosticoContaCorrenteCliente(client).totais().getFirst();
+        assertThat(antes.valorPendente()).isEqualByComparingTo("123");
+        assertThat(antes.creditoDisponivel()).isEqualByComparingTo("36.90");
+        assertThat(antes.saldoLiquido()).isEqualByComparingTo("86.10");
+        assertThat(antes.valorRecebidoAtivo()).isEqualByComparingTo("0");
+        var listagemAntes=listagensService.pendentes(List.of(client));
+        assertThat(listagemAntes.totais().recebido()).isEqualByComparingTo("0");
+        assertThat(listagemAntes.totais().pendente()).isEqualByComparingTo("123");
+        assertThat(extratoClienteService.getExtrato(client,LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)).moedas().getFirst().totalFinal().saldo()).isEqualByComparingTo("86.10");
+        verificarExportacoesNc("123.00","0.00","86.10");
+        UUID falha=UUID.randomUUID();
+        assertThatThrownBy(() -> transaction.execute(status -> {
+            new NotaCreditoLedger(db).compensar(falha,note,pending,m("36.90"),"B1_EMISSOR");
+            throw new IllegalStateException("falha induzida após compensação");
+        })).hasMessageContaining("falha induzida");
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("123");
+        assertThat(db.queryForObject("select count(*) from nc_compensacao where id=?",Long.class,falha)).isZero();
+        UUID tentativa1=UUID.randomUUID(), tentativa2=UUID.randomUUID();
+        var pool=Executors.newFixedThreadPool(2);
+        var inicio=new CountDownLatch(1);
+        try {
+            java.util.function.Function<UUID,Callable<Boolean>> pedido=id -> ()-> {
+                inicio.await();
+                try {
+                    transaction.execute(status -> new NotaCreditoLedger(db).compensar(id,note,pending,m("36.90"),"B1_EMISSOR"));
+                    return true;
+                } catch (com.ar2lda.fac.exception.BadRequestException recusada) { return false; }
+            };
+            var primeira=pool.submit(pedido.apply(tentativa1)); var segunda=pool.submit(pedido.apply(tentativa2)); inicio.countDown();
+            assertThat(List.of(primeira.get(15,TimeUnit.SECONDS),segunda.get(15,TimeUnit.SECONDS))).containsExactlyInAnyOrder(true,false);
+        } finally { pool.shutdownNow(); }
+        UUID compensacao=db.queryForObject("select id from nc_compensacao where documento_nc_id=?",UUID.class,note);
+        transaction.executeWithoutResult(status -> new NotaCreditoLedger(db).compensar(compensacao,note,pending,m("36.90"),"B1_EMISSOR"));
+        assertThat(db.queryForObject("select count(*) from nc_compensacao where documento_nc_id=?",Long.class,note)).isEqualTo(1);
+        var depois=pendenteService.diagnosticoContaCorrenteCliente(client).totais().getFirst();
+        assertThat(depois.valorPendente()).isEqualByComparingTo("86.10");
+        assertThat(depois.creditoDisponivel()).isEqualByComparingTo("0");
+        assertThat(depois.saldoLiquido()).isEqualByComparingTo("86.10");
+        assertThat(depois.valorRecebidoAtivo()).isEqualByComparingTo("0");
+        var listagemDepois=listagensService.pendentes(List.of(client));
+        assertThat(listagemDepois.totais().recebido()).isEqualByComparingTo("0");
+        assertThat(listagemDepois.totais().pendente()).isEqualByComparingTo("86.10");
+        verificarExportacoesNc("86.10","0.00","86.10");
         assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("86.10");
         assertThat(db.queryForObject("select count(*) from nc_rectificacao_linha where documento_nc_id=?",Long.class,note)).isEqualTo(1);
         db.update("update documento_comercial set impresso=true where id=?",note);
@@ -1083,9 +1232,54 @@ class FinancialReceiptIntegrationTests {
         })).hasStackTraceContaining("NC emitida não pode ser alterada sem procedimento de estorno");
         assertThat(db.queryForObject("select valor_total from documento_comercial where id=?",BigDecimal.class,note)).isEqualByComparingTo("36.90");
         assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("86.10");
+        var pagamento=new DocumentoFinanceiroCreateDto("BRC",serieRecibo,LocalDate.of(2026,2,1),client,"EUR","B1P",null,"B1_EMISSOR",null,List.of(new LinhaDocumentoFinanceiroCreateDto(pending,m("50"),m("0"),m("0"))));
+        var recibo=legacy.create(pagamento);
+        assertThat(recibo.valorPagamentoLiquido()).isEqualByComparingTo("50");
+        var conta=pendenteService.diagnosticoContaCorrenteCliente(client).totais().getFirst();
+        assertThat(conta.valorPendente()).isEqualByComparingTo("36.10");
+        assertThat(conta.valorRecebidoAtivo()).isEqualByComparingTo("50");
+        assertThat(conta.creditoDisponivel()).isEqualByComparingTo("0");
+        assertThat(conta.saldoLiquido()).isEqualByComparingTo("36.10");
+        var listagem=listagensService.pendentes(List.of(client));
+        assertThat(listagem.totais().recebido()).isEqualByComparingTo("50");
+        assertThat(listagem.totais().pendente()).isEqualByComparingTo("36.10");
+        var extrato=extratoClienteService.getExtrato(client,LocalDate.of(2026,1,1),LocalDate.of(2026,12,31)).moedas().getFirst();
+        assertThat(extrato.totalFinal().saldo()).isEqualByComparingTo("36.10");
+        assertThat(extrato.movimentos()).hasSize(3);
+        verificarExportacoesNc("36.10","50.00","36.10");
     }
 
-    private long laboratoryCommercialDocument(String type, String state, long number) {
+    void verificarExportacoesNc(String pendente,String recebido,String saldo) throws Exception {
+        var pdf=pendentesPdf.exportPendentes(List.of(client)).content();
+        try (var doc=org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            var texto=new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
+            assertThat(texto).contains(pendente.replace('.',','),recebido.replace('.',','));
+        }
+        try (var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(pendentesExcel.exportPendentes(List.of(client)).content()))) {
+            boolean linha=false;
+            for(var row:book.getSheetAt(0)) {
+                var cell=row.getCell(1);
+                if(cell!=null && cell.getCellType()==org.apache.poi.ss.usermodel.CellType.STRING && cell.getStringCellValue().startsWith("FT NC26/")) {
+                    assertThat(row.getCell(5).getNumericCellValue()).isCloseTo(Double.parseDouble(recebido),within(0.001));
+                    assertThat(row.getCell(6).getNumericCellValue()).isCloseTo(Double.parseDouble(pendente),within(0.001));
+                    linha=true;
+                }
+            }
+            assertThat(linha).isTrue();
+        }
+        var inicio=LocalDate.of(2026,1,1);var fim=LocalDate.of(2026,12,31);
+        try (var doc=org.apache.pdfbox.Loader.loadPDF(extratoPdf.export(client,inicio,fim).content())) {
+            assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(doc)).contains(saldo.replace('.',','));
+        }
+        try (var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(extratoExcel.export(client,inicio,fim).content()))) {
+            boolean encontrado=false;
+            for(var sheet:book) for(var row:sheet) for(var cell:row)
+                if(cell.getCellType()==org.apache.poi.ss.usermodel.CellType.NUMERIC && Math.abs(cell.getNumericCellValue()-Double.parseDouble(saldo))<0.001) encontrado=true;
+            assertThat(encontrado).isTrue();
+        }
+    }
+
+    long laboratoryCommercialDocument(String type, String state, long number) {
         return db.queryForObject("""
                 insert into documento_comercial(id_tipo_documento,serie,numero_documento,estado,data_emissao,id_cliente,
                 id_armazem_carga,id_moeda,id_riva,id_ppagamento,id_transporte,cliente_nome,cliente_nif,cliente_morada,
@@ -1194,7 +1388,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalCompensationReplayDoesNotDuplicateCashOrApplication() throws Exception {
-        var source=debt("100");
+        var source=ncDebt("100");
         var target=debt("100");
         long note=laboratoryCredit(source,"60");
         var ledger=new NotaCreditoLedger(db);
@@ -1221,7 +1415,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalCompensationAndReceiptCannotOverconsumeTheSameDebt() throws Exception {
-        var source=debt("100");
+        var source=ncDebt("100");
         var target=debt("100");
         long note=laboratoryCredit(source,"60");
         var ledger=new NotaCreditoLedger(db);
@@ -1256,7 +1450,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalCompensationAndCancellationPreserveBothHistories() throws Exception {
-        var source=debt("100");
+        var source=ncDebt("100");
         var target=debt("100");
         long note=laboratoryCredit(source,"20");
         var receipt=legacy.create(request(target,"30"));
@@ -1290,7 +1484,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalOneCreditCannotBeConsumedTwiceAcrossDifferentDebts() throws Exception {
-        var source=debt("100"); var firstDebt=debt("100"); var secondDebt=debt("100");
+        var source=ncDebt("100"); var firstDebt=debt("100"); var secondDebt=debt("100");
         long note=laboratoryCredit(source,"60");
         var ledger=new NotaCreditoLedger(db);
         var pool=Executors.newFixedThreadPool(2); var start=new CountDownLatch(1);
@@ -1301,7 +1495,9 @@ class FinancialReceiptIntegrationTests {
                     new org.springframework.transaction.support.TransactionTemplate(tx).execute(status ->
                             ledger.compensar(UUID.randomUUID(),note,debt.pending(),m("40"),"B1_EMISSOR"));
                     return true;
-                } catch (IllegalArgumentException rejected) { return false; }
+                } catch (com.ar2lda.fac.exception.BadRequestException rejected) {
+                    assertThat(rejected).hasMessageContaining("valores disponíveis"); return false;
+                }
             };
             var first=pool.submit(task.apply(firstDebt)); var second=pool.submit(task.apply(secondDebt)); start.countDown();
             assertThat(List.of(first.get(15,TimeUnit.SECONDS),second.get(15,TimeUnit.SECONDS)))
@@ -1316,7 +1512,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalCompensationRejectsChangedReplayAndRollsBackOnFailure() {
-        var source=debt("100"); var target=debt("100"); long note=laboratoryCredit(source,"60");
+        var source=ncDebt("100"); var target=debt("100"); long note=laboratoryCredit(source,"60");
         var ledger=new NotaCreditoLedger(db); var template=new org.springframework.transaction.support.TransactionTemplate(tx);
         var rolledBack=UUID.randomUUID();
         assertThatThrownBy(()->template.execute(status->{
@@ -1337,7 +1533,7 @@ class FinancialReceiptIntegrationTests {
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="FAC_TEST_NC_LEDGER_LAB",matches="true")
     void experimentalConcurrentSameRequestWithDifferentValuesIsRejected() throws Exception {
-        var source=debt("100"); var target=debt("100"); long note=laboratoryCredit(source,"60");
+        var source=ncDebt("100"); var target=debt("100"); long note=laboratoryCredit(source,"60");
         var ledger=new NotaCreditoLedger(db); var requestId=UUID.randomUUID();
         var pool=Executors.newFixedThreadPool(2); var start=new CountDownLatch(1);
         try {

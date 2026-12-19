@@ -327,10 +327,10 @@ class PermissionMatrixIntegrationTests {
                 "linhas":[{"pendenteId":%d,"valorALiquidar":%s,"descontoValor":0}]}
                 """.formatted(LocalDate.now(), cliente.getId(), pendente.getId(), pendente.getValorPendente());
         if (perfil == com.ar2lda.fac.model.PapelUtilizador.CONSULTA) {
-            mockMvc.perform(post("/documentos-financeiros").header("Authorization","Bearer " + token)
+            mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString()).header("Authorization","Bearer " + token)
                     .contentType(MediaType.APPLICATION_JSON).content(receiptBody)).andExpect(status().isForbidden());
         }
-        String receipt = mockMvc.perform(post("/documentos-financeiros").header("Authorization","Bearer " +
+        String receipt = mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString()).header("Authorization","Bearer " +
                         (perfil == com.ar2lda.fac.model.PapelUtilizador.CONSULTA ? admin : token))
                 .contentType(MediaType.APPLICATION_JSON).content(receiptBody))
                 .andExpect(status().isCreated()).andReturn().getResponse().getHeader("Location");

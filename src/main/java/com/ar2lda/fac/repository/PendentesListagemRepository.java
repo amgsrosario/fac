@@ -23,23 +23,36 @@ public class PendentesListagemRepository {
                                          boolean apenasVencidos, String pesquisa, int page, int size) {
         boolean historico = fimData != null;
         // Preserve the historical receipt rule: current non-cancelled receipts, issued through the reference date.
-        String recebidos = historico ? """
+        String recebidos = """
                 recebidos as (
-                    select l.id_pendente, sum(l.valor_pagamento_bruto) as valor
+                    select l.id_pendente, sum(l.valor_pagamento_bruto) as liquidado,
+                           sum(l.valor_pagamento_liquido) as recebido
                     from linha_documento_financeiro l
                     join documento_financeiro f on f.id = l.id_documento_financeiro
-                    where f.anulado = false and f.data_emissao <= :data
+                    where f.anulado = false %s
                     group by l.id_pendente
                 ),
+                """.formatted(historico ? "and f.data_emissao <= :data" : "");
+        String creditos = historico ? """
+                creditos as (
+                    select pendente_id, sum(valor) as valor from (
+                        select a.pendente_id, a.valor from nc_aplicacao_origem a
+                        join documento_comercial n on n.id=a.documento_nc_id
+                        where n.data_emissao <= :data
+                        union all
+                        select c.pendente_id, c.valor from nc_compensacao c
+                        where c.criado_em < :fimData
+                    ) aplicacoes group by pendente_id
+                ),
                 """ : "";
-        String valorRecebido = historico ? "coalesce(r.valor, 0)" : "coalesce(p.valor_documento, 0) - coalesce(p.valor_pendente, 0)";
-        String valorPendente = historico ? "coalesce(p.valor_documento, 0) - coalesce(r.valor, 0)" : "p.valor_pendente";
+        String valorRecebido = "coalesce(r.recebido, 0)";
+        String valorPendente = historico ? "coalesce(p.valor_documento, 0) - coalesce(r.liquidado, 0) - coalesce(ca.valor, 0)" : "p.valor_pendente";
         String estado = historico ? """
                 d.estado in ('EMITIDO', 'ANULADO')
                 and (d.anulado = false or d.data_hora_anulacao is null or d.data_hora_anulacao > :fimData)
                 """ : "d.estado = 'EMITIDO' and d.anulado = false";
         String ordem = (historico ? "vencimento, " : "") + "data, tipo, serie, numero, id";
-        String sql = "with " + recebidos + """
+        String sql = "with " + recebidos + creditos + """
                 filtrados as (
                     select p.id, d.id as documento_id,
                            concat(p.id_tipo_documento, ' ', p.serie_documento, '/', p.numero_documento) as documento,
@@ -73,7 +86,7 @@ public class PendentesListagemRepository {
                 from resumo left join pagina on true
                 order by %s
                 """.formatted(valorRecebido, valorPendente,
-                historico ? "left join recebidos r on r.id_pendente = p.id" : "", estado, valorPendente,
+                "left join recebidos r on r.id_pendente = p.id" + (historico ? " left join creditos ca on ca.pendente_id = p.id" : ""), estado, valorPendente,
                 apenasVencidos ? "and p.data_vencimento <= :data" : "",
                 clienteIds.isEmpty() ? "" : "and c.id in (:clienteIds)",
                 pesquisa == null || pesquisa.isBlank() ? "" : """

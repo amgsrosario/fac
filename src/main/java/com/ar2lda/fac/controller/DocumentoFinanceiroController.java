@@ -36,10 +36,19 @@ public class DocumentoFinanceiroController implements GenericController {
     private final DocumentoFinanceiroPdfService pdfService;
 
     @PostMapping
-    public ResponseEntity<DocumentoFinanceiroDto> create(@RequestBody @Valid DocumentoFinanceiroCreateDto dto) {
-        DocumentoFinanceiroDto created = service.create(dto);
+    public ResponseEntity<DocumentoFinanceiroDto> create(
+            @org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") java.util.UUID requestId,
+            @RequestBody @Valid DocumentoFinanceiroCreateDto dto) {
+        DocumentoFinanceiroDto created = service.createIdempotent(requestId, dto);
         URI location = gerarHeaderLocation(created.id());
         return ResponseEntity.created(location).body(created);
+    }
+
+    @PostMapping("/pedidos/{requestId}/consultar")
+    @PreAuthorize("@functionalAuthorization.has(T(com.ar2lda.fac.model.PermissaoFuncional).TESOURARIA_GERIR)")
+    public DocumentoFinanceiroService.SituacaoPedido consultarPedido(@PathVariable java.util.UUID requestId,
+            @RequestBody @Valid DocumentoFinanceiroCreateDto dto) {
+        return service.consultarPedido(requestId,dto);
     }
 
     @GetMapping
