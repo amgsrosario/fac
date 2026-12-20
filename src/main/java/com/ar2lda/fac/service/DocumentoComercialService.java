@@ -448,7 +448,7 @@ public class DocumentoComercialService {
 
     private DocumentoComercialDto emit(Long id, DocumentoComercialEmitirDto dto,boolean immediateAct) {
         Long ncOrigem=null;
-        if (demoNcEnabled && !immediateAct) {
+        if (demoNcEnabled && demoSaftFtOnly && !immediateAct) {
             var referencias=jdbc.query("""
                     select r.documento_origem_id,r.numero_origem from nc_referencia r
                     join documento_comercial n on n.id=r.documento_nc_id
