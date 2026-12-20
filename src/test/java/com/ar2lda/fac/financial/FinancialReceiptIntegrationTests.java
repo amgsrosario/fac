@@ -25,6 +25,8 @@ class FinancialReceiptIntegrationTests {
     @Autowired FinancialReceiptProjections projections;
     @Autowired FinancialQueries queries;
     @Autowired DocumentoFinanceiroService legacy;
+    @Autowired DocumentoFinanceiroPdfService receiptPdf;
+    @Autowired RecebimentoPorContaLedger onAccount;
     @Autowired DocumentoComercialService commercial;
     @Autowired JdbcTemplate db;
     @Autowired PendenteService pendenteService;
@@ -94,6 +96,75 @@ class FinancialReceiptIntegrationTests {
     DocumentoFinanceiroCreateDto request(Debt d,String amount) { return request(LocalDate.of(2026,2,1),List.of(line(d,amount))); }
     long count(String table) { return db.queryForObject("select count(*) from "+table,Long.class); }
     long numerator() { return db.queryForObject("select numerador from serie where id_tipo_documento='BRC' and serie=?",Long.class,serie); }
+    @Test void onAccountReceiptRecordsCashAndInitialApplicationTogether() {
+        var d=debt("100",false);
+        var dto=new DocumentoFinanceiroCreateDto("BRC",serie,LocalDate.of(2026,2,1),client,"EUR","B1P",null,
+                "B1_EMISSOR",null,List.of(line(d,"100")),null,m("123"),true);
+        var recibo=legacy.createIdempotent(UUID.randomUUID(),dto);
+        assertThat(recibo.valorPagamentoLiquido()).isEqualByComparingTo("123");
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,d.pending())).isEqualByComparingTo("0");
+        assertThat(db.queryForObject("select valor from recebimento_por_conta where documento_financeiro_id=?",BigDecimal.class,recibo.id())).isEqualByComparingTo("23");
+        byte[] receiptBytes=new org.springframework.transaction.support.TransactionTemplate(tx).execute(status -> receiptPdf.gerar(recibo.id()).content());
+        try (var pdf=org.apache.pdfbox.Loader.loadPDF(receiptBytes)) {
+            assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(pdf)).contains("Recebido por conta", "23,00", "123,00", "100,00");
+        } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        var todo=new DocumentoFinanceiroCreateDto("BRC",serie,LocalDate.of(2026,2,1),client,"EUR","B1P",null,
+                "B1_EMISSOR",null,List.of(),null,m("123"),true);
+        var segundo=legacy.createIdempotent(UUID.randomUUID(),todo);
+        assertThat(segundo.valorPagamentoLiquido()).isEqualByComparingTo("123");
+        assertThat(db.queryForObject("select valor from recebimento_por_conta where documento_financeiro_id=?",BigDecimal.class,segundo.id())).isEqualByComparingTo("123");
+        var posterior=debt("123",false);
+        var pedido=UUID.randomUUID();
+        assertThat(onAccount.aplicar(pedido,segundo.id(),posterior.pending(),m("123"),"B1_EMISSOR")).isEqualByComparingTo("123");
+        assertThat(onAccount.aplicar(pedido,segundo.id(),posterior.pending(),m("123"),"B1_EMISSOR")).isEqualByComparingTo("123");
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,posterior.pending())).isEqualByComparingTo("0");
+        assertThat(db.queryForObject("select count(*) from recebimento_por_conta_aplicacao where documento_financeiro_id=?",Long.class,segundo.id())).isEqualTo(1);
+        var conta=pendenteService.diagnosticoContaCorrenteCliente(client);
+        assertThat(conta.totais()).anySatisfy(t -> {
+            assertThat(t.creditoDisponivel()).isEqualByComparingTo("23");
+            assertThat(t.valorPendente()).isEqualByComparingTo("0");
+            assertThat(t.saldoLiquido()).isEqualByComparingTo("-23");
+        });
+        var extracto=extratoClienteService.getExtrato(client,LocalDate.of(2026,1,1),LocalDate.of(2026,12,31));
+        assertThat(extracto.moedas().getFirst().movimentos()).filteredOn(m -> "FINANCEIRO".equals(m.origem()) && m.id().equals(segundo.id())).hasSize(1);
+        assertThat(conta.documentos()).filteredOn(x -> x.pendenteId().equals(posterior.pending()))
+                .singleElement().satisfies(x -> {
+                    assertThat(x.valorRecebidoAtivo()).isEqualByComparingTo("123");
+                    assertThat(x.movimentos()).singleElement().satisfies(m -> assertThat(m.documentoFinanceiroId()).isEqualTo(segundo.id()));
+                });
+        var terceira=debt("10",false);
+        assertThatThrownBy(() -> onAccount.aplicar(UUID.randomUUID(),segundo.id(),terceira.pending(),m("1"),"B1_EMISSOR")).isInstanceOf(com.ar2lda.fac.exception.BadRequestException.class);
+        assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,terceira.pending())).isEqualByComparingTo("10");
+    }
+
+    @Test void onAccountConcurrentApplicationsCannotSpendSameCashTwice() throws Exception {
+        var dto=new DocumentoFinanceiroCreateDto("BRC",serie,LocalDate.of(2026,2,1),client,"EUR","B1P",null,
+                "B1_EMISSOR",null,List.of(),null,m("123"),true);
+        var recibo=legacy.createIdempotent(UUID.randomUUID(),dto);
+        var first=debt("80",false); var second=debt("80",false);
+        var pool=Executors.newFixedThreadPool(2);var start=new CountDownLatch(1);
+        try {
+            var a=pool.submit(() -> { start.await(); try { onAccount.aplicar(UUID.randomUUID(),recibo.id(),first.pending(),m("80"),"B1_EMISSOR"); return true; } catch (RuntimeException ex) { return false; } });
+            var b=pool.submit(() -> { start.await(); try { onAccount.aplicar(UUID.randomUUID(),recibo.id(),second.pending(),m("80"),"B1_EMISSOR"); return true; } catch (RuntimeException ex) { return false; } });
+            start.countDown();assertThat(List.of(a.get(20,TimeUnit.SECONDS),b.get(20,TimeUnit.SECONDS))).containsExactlyInAnyOrder(true,false);
+        } finally { pool.shutdownNow(); }
+        assertThat(db.queryForObject("select count(*) from recebimento_por_conta_aplicacao where documento_financeiro_id=?",Long.class,recibo.id())).isEqualTo(1);
+        assertThat(db.queryForObject("select sum(valor) from recebimento_por_conta_aplicacao where documento_financeiro_id=?",BigDecimal.class,recibo.id())).isEqualByComparingTo("80");
+        assertThat(db.queryForObject("select sum(valor_pendente) from pendente where id in (?,?)",BigDecimal.class,first.pending(),second.pending())).isEqualByComparingTo("80");
+    }
+
+    @Test void onAccountReceiptFailureRollsBackCreditAndReceipt() {
+        var dto=new DocumentoFinanceiroCreateDto("BRC",serie,LocalDate.of(2026,2,1),client,"EUR","B1P",null,
+                "B1_EMISSOR",null,List.of(),null,m("123"),true);
+        long receipts=count("documento_financeiro"),credits=count("recebimento_por_conta");
+        doThrow(new IllegalStateException("falha sintética de auditoria"))
+                .when(audit).registarComo(any(),anyString(),anyLong(),any(),any(),anyString(),anyString(),anyString());
+        try { assertThatThrownBy(() -> legacy.createIdempotent(UUID.randomUUID(),dto)).hasMessageContaining("falha sintética"); }
+        finally { reset(audit); }
+        assertThat(count("documento_financeiro")).isEqualTo(receipts);
+        assertThat(count("recebimento_por_conta")).isEqualTo(credits);
+    }
+
     @Test void legacyReceiptSameRequestConcurrentReplayAndRollback() throws Exception {
         var d=debt("123",false); var dto=request(d,"50"); var requestId=UUID.randomUUID();
         long before=count("documento_financeiro");

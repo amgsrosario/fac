@@ -2,7 +2,7 @@ package com.ar2lda.fac.controller.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
+import java.math.BigDecimal;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -41,11 +41,16 @@ public record DocumentoFinanceiroCreateDto(
         @Size(max = 250, message = "ObservaÃ§Ãµes devem ter no mÃ¡ximo 250 caracteres")
         String observacoes,
 
-        @NotEmpty(message = "Documento financeiro deve ter pelo menos uma linha")
+        @NotNull(message = "Linhas do documento são obrigatórias")
         List<@Valid LinhaDocumentoFinanceiroCreateDto> linhas,
-        LocalDate dataValor
+        LocalDate dataValor,
+        BigDecimal valorRecebido,
+        Boolean confirmadoPorConta
 ) {
     public DocumentoFinanceiroCreateDto(String tipoDocumentoId, String serie, LocalDate dataEmissao, Long clienteId, String moedaId, String mPagamentoId, OffsetDateTime dataHoraOperacao, String emissorId, String observacoes, List<@Valid LinhaDocumentoFinanceiroCreateDto> linhas) {
-        this(tipoDocumentoId, serie, dataEmissao, clienteId, moedaId, mPagamentoId, dataHoraOperacao, emissorId, observacoes, linhas, null);
+        this(tipoDocumentoId, serie, dataEmissao, clienteId, moedaId, mPagamentoId, dataHoraOperacao, emissorId, observacoes, linhas, null, null, null);
+    }
+    public DocumentoFinanceiroCreateDto(String tipoDocumentoId, String serie, LocalDate dataEmissao, Long clienteId, String moedaId, String mPagamentoId, OffsetDateTime dataHoraOperacao, String emissorId, String observacoes, List<@Valid LinhaDocumentoFinanceiroCreateDto> linhas, LocalDate dataValor) {
+        this(tipoDocumentoId, serie, dataEmissao, clienteId, moedaId, mPagamentoId, dataHoraOperacao, emissorId, observacoes, linhas, dataValor, null, null);
     }
 }

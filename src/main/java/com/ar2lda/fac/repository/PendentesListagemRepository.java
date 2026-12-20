@@ -25,14 +25,17 @@ public class PendentesListagemRepository {
         // Preserve the historical receipt rule: current non-cancelled receipts, issued through the reference date.
         String recebidos = """
                 recebidos as (
-                    select l.id_pendente, sum(l.valor_pagamento_bruto) as liquidado,
-                           sum(l.valor_pagamento_liquido) as recebido
-                    from linha_documento_financeiro l
-                    join documento_financeiro f on f.id = l.id_documento_financeiro
-                    where f.anulado = false %s
-                    group by l.id_pendente
+                    select id_pendente, sum(liquidado) as liquidado, sum(recebido) as recebido from (
+                        select l.id_pendente, l.valor_pagamento_bruto as liquidado, l.valor_pagamento_liquido as recebido
+                        from linha_documento_financeiro l join documento_financeiro f on f.id=l.id_documento_financeiro
+                        where f.anulado=false %s
+                        union all
+                        select a.pendente_id, a.valor, a.valor from recebimento_por_conta_aplicacao a
+                        join documento_financeiro f on f.id=a.documento_financeiro_id
+                        where f.anulado=false %s
+                    ) parcelas group by id_pendente
                 ),
-                """.formatted(historico ? "and f.data_emissao <= :data" : "");
+                """.formatted(historico ? "and f.data_emissao <= :data" : "", historico ? "and a.criado_em < :fimData" : "");
         String creditos = historico ? """
                 creditos as (
                     select pendente_id, sum(valor) as valor from (

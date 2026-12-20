@@ -69,6 +69,9 @@ class NotaCreditoUpgradeIntegrationTests {
         assertThat(flyway.migrate().migrationsExecuted).isZero();
         assertThat(db.queryForObject("select valor_pendente from pendente where id=?",BigDecimal.class,pending)).isEqualByComparingTo("86.10");
         assertThat(db.queryForObject("select valor from nc_aplicacao_origem where documento_nc_id=?",BigDecimal.class,note)).isEqualByComparingTo("36.90");
+        // A versão actual consulta também as tabelas introduzidas depois da V42.
+        var finalVersion=Flyway.configure().dataSource(dataSource).target("44").cleanDisabled(true).load();
+        assertThat(finalVersion.migrate().migrationsExecuted).isEqualTo(2);
         assertThat(pendenteService.diagnosticoContaCorrenteCliente(client).totais().getFirst().creditoDisponivel()).isEqualByComparingTo("0");
         assertThat(listagensService.pendentes(java.util.List.of(client)).totais().recebido()).isEqualByComparingTo("0");
         assertThat(pendenteService.diagnosticoContaCorrenteCliente(client).totais().getFirst().saldoLiquido()).isEqualByComparingTo("86.10");

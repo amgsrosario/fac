@@ -138,6 +138,9 @@ public class DocumentoFinanceiroService {
     @Transactional
     public DocumentoFinanceiroDto create(DocumentoFinanceiroCreateDto dto) {
         if (demoSaftFtOnly && !demoSaftReceiptsEnabled) throw new BadRequestException("Candidata SAF-T demo: recibos não estão habilitados no âmbito FT/EUR");
+        if (dto.linhas() == null) throw new BadRequestException("Linhas do recibo obrigatórias");
+        if (dto.linhas().isEmpty() && dto.valorRecebido() == null)
+            throw new BadRequestException("Indique facturas ou um valor recebido por conta");
         Cliente cliente = findCliente(dto.clienteId());
         TipoDocumento tipoDocumento = tipoDocumentoService.lockConfiguration(dto.tipoDocumentoId());
         validateSerie(dto.tipoDocumentoId(), dto.serie());
@@ -195,9 +198,24 @@ public class DocumentoFinanceiroService {
             valorPagamentoLiquido = valorPagamentoLiquido.add(linha.getValorPagamentoLiquido());
         }
 
-        documento.setValorPagamentoBruto(valorPagamentoBruto.setScale(6, RoundingMode.HALF_UP));
+        BigDecimal porConta = ZERO;
+        if (dto.valorRecebido() != null) {
+            if (!"RC".equals(tipoDocumento.getCodigoFiscal()) || !"EUR".equals(moeda.getId()))
+                throw new BadRequestException("Recebimento por conta disponível apenas para recibos em euros");
+            if (ReceiptValueDate.effective(dto).isAfter(dto.dataEmissao()))
+                throw new BadRequestException("Data Valor não pode ser posterior à emissão do recibo");
+            try {
+                porConta = com.ar2lda.fac.financial.RecebimentoPorContaAllocation
+                        .distribuir(dto.valorRecebido(), valorPagamentoLiquido,
+                                Boolean.TRUE.equals(dto.confirmadoPorConta())).porConta();
+            } catch (IllegalArgumentException ex) { throw new BadRequestException(ex.getMessage()); }
+        }
+        documento.setValorPagamentoBruto(valorPagamentoBruto.add(porConta).setScale(6, RoundingMode.HALF_UP));
         documento.setValorDescontoFinanceiro(valorDescontoFinanceiro.setScale(6, RoundingMode.HALF_UP));
-        documento.setValorPagamentoLiquido(valorPagamentoLiquido.setScale(6, RoundingMode.HALF_UP));
+        documento.setValorPagamentoLiquido(valorPagamentoLiquido.add(porConta).setScale(6, RoundingMode.HALF_UP));
+        if (porConta.signum() > 0) {
+            db.update("insert into recebimento_por_conta(documento_financeiro_id,valor) values (?,?)", documento.getId(), porConta);
+        }
         atribuirQrFiscal(documento);
         documento = documentoRepository.save(documento);
 
@@ -290,6 +308,10 @@ public class DocumentoFinanceiroService {
             }
         }
 
+        BigDecimal porConta = db.queryForObject("select coalesce((select valor from recebimento_por_conta where documento_financeiro_id=?),0)", BigDecimal.class, id);
+        Long aplicacoesConta = db.queryForObject("select count(*) from recebimento_por_conta_aplicacao where documento_financeiro_id=?", Long.class, id);
+        linhasValorALiquidar = linhasValorALiquidar.add(porConta);
+        linhasValorPagamentoLiquido = linhasValorPagamentoLiquido.add(porConta);
         DocumentoFinanceiroDiagnosticoTotaisDto totais = new DocumentoFinanceiroDiagnosticoTotaisDto(
                 scale6(documento.getValorPagamentoBruto()),
                 scale6(linhasValorALiquidar),
@@ -305,8 +327,11 @@ public class DocumentoFinanceiroService {
         List<String> alertas = new ArrayList<>();
         List<String> bloqueios = new ArrayList<>();
 
-        if (linhas.isEmpty()) {
-            bloqueios.add("Documento financeiro sem linhas");
+        if (linhas.isEmpty() && porConta.signum() == 0) {
+            bloqueios.add("Documento financeiro sem linhas ou valor por conta");
+        }
+        if (aplicacoesConta != null && aplicacoesConta > 0) {
+            bloqueios.add("Recebimento por conta utilizado exige estorno próprio antes da anulação");
         }
         if (!totais.coerente()) {
             alertas.add("Totais do cabecalho diferem dos totais calculados pelas linhas");
@@ -323,7 +348,7 @@ public class DocumentoFinanceiroService {
                 referencia(documento),
                 documento.isAnulado(),
                 documento.isImpresso(),
-                !linhas.isEmpty(),
+                !linhas.isEmpty() || porConta.signum() > 0,
                 bloqueios.isEmpty(),
                 totais,
                 alertas,

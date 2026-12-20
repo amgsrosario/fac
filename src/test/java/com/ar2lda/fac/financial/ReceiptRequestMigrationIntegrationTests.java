@@ -20,7 +20,7 @@ class ReceiptRequestMigrationIntegrationTests {
         assertThat(db.queryForObject("select checksum from flyway_schema_history where version='43'", Integer.class))
                 .isEqualTo(-1349831796);
         var current = Flyway.configure().dataSource(source).cleanDisabled(true).load();
-        assertThat(current.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(current.migrate().migrationsExecuted).isEqualTo(2);
         current.validate();
         assertThat(current.migrate().migrationsExecuted).isZero();
         assertThat(db.queryForObject("select checksum from flyway_schema_history where version='43'", Integer.class))

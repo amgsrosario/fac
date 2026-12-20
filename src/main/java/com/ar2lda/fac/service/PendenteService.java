@@ -169,6 +169,18 @@ public class PendenteService {
                 .filter(linha -> linha.getDocumentoFinanceiro().isAnulado())
                 .map(LinhaDocumentoFinanceiro::getValorPagamentoLiquido)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+        var aplicacoes = db.query("""
+                select f.id,f.id_tipo_documento,f.serie,f.numero_documento,f.data_emissao,f.anulado,
+                       a.valor,a.novo_valor_pendente,a.criado_em from recebimento_por_conta_aplicacao a
+                join documento_financeiro f on f.id=a.documento_financeiro_id
+                where a.pendente_id=? order by a.criado_em,a.id
+                """, (rs,n) -> new ContaCorrenteMovimentoDto(rs.getLong(1),rs.getString(2),rs.getString(3),
+                rs.getLong(4),rs.getObject(5,LocalDate.class),rs.getBoolean(6),rs.getBigDecimal(7),
+                BigDecimal.ZERO,rs.getBigDecimal(7),rs.getBigDecimal(8),rs.getObject(9,java.time.OffsetDateTime.class)), pendente.getId());
+        recebidoAtivo = recebidoAtivo.add(aplicacoes.stream().filter(m -> !m.anulado())
+                .map(ContaCorrenteMovimentoDto::valorLiquido).reduce(BigDecimal.ZERO,BigDecimal::add));
+        var historico = new ArrayList<>(movimentos.stream().map(this::buildMovimento).toList());
+        historico.addAll(aplicacoes);
 
         return new ContaCorrenteDocumentoDto(
                 pendente.getId(),
@@ -184,7 +196,7 @@ public class PendenteService {
                 recebidoAtivo,
                 recebidoAnulado,
                 pendente.getValorPendente(),
-                movimentos.stream().map(this::buildMovimento).toList()
+                historico
         );
     }
 
@@ -231,6 +243,12 @@ public class PendenteService {
                   from nc_credito c join documento_comercial n on n.id=c.documento_nc_id
                  where c.cliente_id=? and n.estado='EMITIDO' and not n.anulado group by c.moeda_id
                 """, rs -> { creditos.put(rs.getString(1), rs.getBigDecimal(2)); }, clienteId);
+        db.query("""
+                select f.id_moeda, sum(c.valor - coalesce((select sum(a.valor) from recebimento_por_conta_aplicacao a
+                    where a.documento_financeiro_id=c.documento_financeiro_id),0))
+                from recebimento_por_conta c join documento_financeiro f on f.id=c.documento_financeiro_id
+                where f.id_cliente=? and not f.anulado group by f.id_moeda
+                """, rs -> { creditos.merge(rs.getString(1),rs.getBigDecimal(2),BigDecimal::add); }, clienteId);
         creditos.keySet().forEach(moeda -> porMoeda.computeIfAbsent(moeda, key -> new ArrayList<>()));
         return porMoeda.entrySet().stream()
                 .map(entry -> buildTotalMoeda(entry.getKey(), entry.getValue(), creditos.getOrDefault(entry.getKey(), BigDecimal.ZERO)))

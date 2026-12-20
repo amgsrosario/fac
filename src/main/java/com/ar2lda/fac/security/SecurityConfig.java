@@ -93,6 +93,7 @@ public class SecurityConfig {
                             .requestMatchers(HttpMethod.GET, "/importacoes/clientes/modelo", "/importacoes/artigos/modelo").hasAuthority(DADOS_MESTRES_EXPORTAR.name())
                             .requestMatchers(HttpMethod.GET, "/exportacoes/**").hasAuthority(DADOS_MESTRES_EXPORTAR.name())
                             .requestMatchers(HttpMethod.POST, "/documentos-financeiros/*/anular").hasAuthority(DOCUMENTO_ANULAR.name())
+                            .requestMatchers("/recebimentos-por-conta/**").hasAuthority(TESOURARIA_GERIR.name())
                             .requestMatchers(HttpMethod.POST, "/documentos-financeiros").hasAuthority(TESOURARIA_GERIR.name())
                             .requestMatchers(HttpMethod.POST, "/clientes", "/artigos").hasAuthority(MESTRES_GERIR.name())
                             .requestMatchers(HttpMethod.PUT, "/clientes/**", "/artigos/**").hasAuthority(MESTRES_GERIR.name())

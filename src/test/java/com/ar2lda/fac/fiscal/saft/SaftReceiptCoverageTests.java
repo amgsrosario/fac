@@ -74,6 +74,17 @@ class SaftReceiptCoverageTests {
         when(db.queryForList(contains("select l.*,p.id_documento_comercial"),any(Object[].class))).thenReturn(List.of());
         assertThatThrownBy(this::run).isInstanceOf(SaftFtExport.Refusal.class).hasMessageContaining("RC DEMO26/3: sem vínculo financeiro válido");
     }
+    @Test void receiptWithUnallocatedCashBlocksIncompleteExport() {
+        receipt.put("valor_pagamento_liquido",money("37.13"));
+        receipt.put("valor_pagamento_bruto",money("37.13"));
+        assertThatThrownBy(this::run).isInstanceOf(SaftFtExport.Refusal.class)
+                .hasMessageContaining("total das imputações divergente");
+    }
+    @Test void receiptEntirelyOnAccountBlocksIncompleteExport() {
+        when(db.queryForList(contains("linha_documento_financeiro"),any(Object[].class))).thenReturn(List.of());
+        assertThatThrownBy(this::run).isInstanceOf(SaftFtExport.Refusal.class)
+                .hasMessageContaining("sem vínculo financeiro válido");
+    }
     @Test void partialReceiptReconciles() throws Exception {
         line.put("valor_pagamento_liquido",money("1.00")); line.put("valor_pagamento_bruto",money("1.00")); line.put("novo_valor_pendente",money("13.13"));
         receipt.put("valor_pagamento_liquido",money("1.00")); receipt.put("valor_pagamento_bruto",money("1.00"));

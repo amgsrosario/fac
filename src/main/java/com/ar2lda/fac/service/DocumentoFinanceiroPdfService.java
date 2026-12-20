@@ -67,6 +67,14 @@ public class DocumentoFinanceiroPdfService {
                     .append("</tr>");
         }
 
+        BigDecimal aplicado = documento.linhas().stream().map(LinhaDocumentoFinanceiroDto::valorALiquidar)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal pagoAplicado = documento.linhas().stream().map(LinhaDocumentoFinanceiroDto::valorPagamentoLiquido)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal porConta = documento.valorPagamentoLiquido().subtract(pagoAplicado);
+        String linhaPorConta = porConta.signum() > 0
+                ? "<tr><td>Recebido por conta</td><td>" + esc(money(porConta)) + " " + esc(documento.moedaId()) + "</td></tr>" : "";
+
         String anulada = documento.anulado() ? "<div class=\"watermark\">ANULADO</div>" : "";
         String observacoes = hasText(documento.observacoes())
                 ? "<div class=\"box\"><div class=\"section-title\">Observacoes</div>" + esc(documento.observacoes()) + "</div>"
@@ -123,7 +131,7 @@ public class DocumentoFinanceiroPdfService {
 
                 <table class="lines"><thead><tr><th>#</th><th>Documento liquidado</th><th>Emissao</th><th>Vencimento</th><th class="number">Documento</th><th class="number">Pendente</th><th class="number">Liquidado</th><th class="number">Desconto</th><th class="number">Recebido</th><th class="number">Novo pend.</th></tr></thead><tbody>%s</tbody></table>
 
-                <table class="totals"><tr><td>Valor aplicado</td><td>%s %s</td></tr><tr><td>Desconto financeiro</td><td>%s %s</td></tr><tr class="grand"><td>Valor recebido</td><td>%s %s</td></tr></table>
+                <table class="totals"><tr><td>Valor aplicado</td><td>%s %s</td></tr>%s<tr><td>Desconto financeiro</td><td>%s %s</td></tr><tr class="grand"><td>Valor recebido</td><td>%s %s</td></tr></table>
                 %s
                 %s
                 <div class="footer">Emitido por %s em %s. Capital social: %s EUR. Matricula comercial: %s. CAE: %s - %s.</div>
@@ -135,7 +143,7 @@ public class DocumentoFinanceiroPdfService {
                 esc(cliente.nome()), esc(cliente.nif()), address(cliente.morada(), cliente.morada1()), esc(joinPostal(cliente.codPostalId(), cliente.localidade())),
                 "RC".equals(documento.tipoDocumentoCodigoFiscal()) ? "<br />Data Valor: " + (documento.dataValor() == null ? "Não registada" : date(documento.dataValor())) : "", esc(documento.moedaId()), value(documento.mPagamentoId()), documento.dataHoraOperacao() == null ? "-" : esc(documento.dataHoraOperacao().toString()),
                 linhas,
-                money(documento.valorPagamentoBruto()), esc(documento.moedaId()), money(documento.valorDescontoFinanceiro()), esc(documento.moedaId()), money(documento.valorPagamentoLiquido()), esc(documento.moedaId()),
+                money(aplicado), esc(documento.moedaId()), linhaPorConta, money(documento.valorDescontoFinanceiro()), esc(documento.moedaId()), money(documento.valorPagamentoLiquido()), esc(documento.moedaId()),
                 observacoes,
                 fiscal(documento.atcud(), qrPayload(impressao)),
                 esc(documento.emissorId()), documento.momentoEmissao() == null ? "-" : esc(documento.momentoEmissao().toString()),
