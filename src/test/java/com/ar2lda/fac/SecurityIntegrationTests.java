@@ -253,6 +253,11 @@ class SecurityIntegrationTests {
         mockMvc.perform(post("/documentos-financeiros").header("Idempotency-Key",java.util.UUID.randomUUID().toString()).header("Authorization", "Bearer " + token)
                         .contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get("/recebimentos-por-conta/clientes/1").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/recebimentos-por-conta/aplicacoes").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
 
         mockMvc.perform(put("/empresa").header("Authorization", "Bearer " + token)
                         .contentType("application/json").content("{}"))

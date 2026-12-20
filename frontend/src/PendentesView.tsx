@@ -9,7 +9,7 @@ import { money as formatMoney } from "./ui/tuuli/format";
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type PendingSummaryValue = { moedaId: string; quantidade: number; quantidadeAbertos: number; valorDocumento: number; valorPendente: number };
 type CurrentAccountPage = Page<Pendente> & { number: number; size: number; totais: PendingSummaryValue[] };
-type ClientAccount = { clienteId: number; clienteNome: string; totais: { moedaId: string; valorPendente: number; creditoDisponivel: number; saldoLiquido: number }[]; alertas: string[]; documentos: { pendenteId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; estado: string; moedaId: string; valorDocumento: number; valorPendente: number; movimentos: { documentoFinanceiroId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; dataEmissao: string; anulado: boolean; valorALiquidar: number; descontoValor: number; valorLiquido: number; novoValorPendente: number }[] }[] };
+type ClientAccount = { clienteId: number; clienteNome: string; totais: { moedaId: string; valorPendente: number; creditoDisponivel: number; saldoLiquido: number }[]; alertas: string[]; documentos: { pendenteId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; estado: string; moedaId: string; valorDocumento: number; valorPendente: number; movimentos: { documentoFinanceiroId: number; tipoDocumentoId: string; serie: string; numeroDocumento: number; dataEmissao: string; anulado: boolean; valorALiquidar: number; descontoValor: number; valorLiquido: number; novoValorPendente: number; dataAplicacao?: string | null }[] }[] };
 type Pendente = {
   id: number;
   documentoComercialId: number;
@@ -116,7 +116,6 @@ const CLIENT_LOOKUP_COLUMNS: EntityLookupColumn<Cliente>[] = [
   { defaultVisible: true, field: "codigo", filterable: true, globalSearch: true, header: "Código", required: true, sortable: true, width: "7rem" },
   { defaultVisible: true, field: "nome", filterable: true, globalSearch: true, header: "Nome", required: true, sortable: true },
   { defaultVisible: true, field: "nif", filterable: true, globalSearch: true, header: "NIF", sortable: true, width: "9rem" },
-  { defaultVisible: true, field: "quantidadePendentes", header: "Pendentes", sortable: true, width: "8rem" }
 ];
 const CLIENT_SEARCH_FIELDS: EntityLookupSearchField<Cliente>[] = [
   { aliases: ["codigo", "código"], fields: ["codigo"], key: "codigo" },
@@ -310,8 +309,8 @@ export default function PendentesView() {
       setPendentes(result);
       const moedas = [...new Set(result.map((item) => item.moedaId))];
       const moedaDefault = cliente.moedaId ?? "";
-      const moedaId = moedaDefault && moedas.includes(moedaDefault)
-        ? moedaDefault
+      const moedaId = moedas.length === 0 ? (moedaDefault || "EUR")
+        : moedaDefault && moedas.includes(moedaDefault) ? moedaDefault
         : moedas.length === 1 ? moedas[0] : "";
       setForm((current) => current.clienteId === String(cliente.id) ? {
         ...current,
@@ -342,11 +341,11 @@ export default function PendentesView() {
     setClientLookupLoading(true);
     setClientLookupError(null);
     try {
-      const params = new URLSearchParams({ page: "0", size: "20", sort: "nome,asc" });
+      const params = new URLSearchParams({ page: "0", size: "20", sort: "nome,asc", inativo: "false" });
       if (query.trim()) params.set("search", query.trim());
-      const result = await fetchJson<Page<Cliente>>(`/api/clientes/com-pendentes?${params}`);
+      const result = await fetchJson<Page<Cliente>>(`/api/clientes?${params}`);
       if (requestId !== clientLookupRequestRef.current) return;
-      setClientes(result.content);
+      setClientes(result.content.map(cliente => ({...cliente, codigo: cliente.id})));
       setClientLookupTotal(result.totalElements);
     } catch (error) {
       if (requestId !== clientLookupRequestRef.current) return;
@@ -742,9 +741,12 @@ export default function PendentesView() {
       setMessage("Existe um pedido de recibo por confirmar. Recupera esse pedido antes de iniciar outro.");
       return;
     }
+    if (receiptPendentesLoading || receiptPendentesError) { setMessage("Aguarde a consulta dos pendentes antes de emitir."); return; }
     const validation = validateReceipt(form, receiptPendentes, allocations, isRc);
     if (validation) { setMessage(validation); return; }
     const cliente = receiptCliente;
+    const porConta = round6(receiptTarget - allocatedTotal);
+    if (porConta > 0 && !window.confirm(`Registar ${formatMoney(porConta)} ${form.moedaId} como recebimento por conta para aplicação posterior?`)) return;
     const pdfMessage = postAction === "PDF" ? " O PDF será aberto após a emissão." : "";
     if (!window.confirm(`Confirmar a emissão deste recibo de ${formatMoney(receiptTarget)} ${form.moedaId} para ${cliente?.nome ?? form.clienteId}? Após a emissão, o documento deixa de poder ser editado.${pdfMessage}`)) return;
     const payload = {
@@ -752,6 +754,7 @@ export default function PendentesView() {
       dataValor: isRc ? (form.differentValueDate ? form.dataValor : form.dataEmissao) : null,
       clienteId: Number(form.clienteId), moedaId: form.moedaId, mPagamentoId: form.mPagamentoId,
       dataHoraOperacao: null, emissorId: form.emissorId, observacoes: blankToNull(form.observacoes),
+      ...(porConta > 0 ? { valorRecebido: receiptTarget, confirmadoPorConta: true } : {}),
       linhas: allocatedLines.map(({ pendente, amount }) => ({ pendenteId: pendente.id, valorALiquidar: amount, descontoPercentual: 0, descontoValor: 0 }))
     };
     const attempt: PendingReceiptRequest = { id: crypto.randomUUID(), payload, postAction, ...(cliente ? { snapshot: { form, allocations, cliente } } : {}) };
@@ -808,7 +811,7 @@ export default function PendentesView() {
   const receiptPendentes = pendentes
     .filter((item) => !form.moedaId || item.moedaId === form.moedaId)
     .sort((a, b) => a.dataVencimento.localeCompare(b.dataVencimento) || a.dataDocumento.localeCompare(b.dataDocumento) || a.numeroDocumento - b.numeroDocumento || a.id - b.id);
-  const clientCurrencies = [...new Set(pendentes.map((item) => item.moedaId))];
+  const clientCurrencies = form.clienteId ? [...new Set([...pendentes.map((item) => item.moedaId), ...(receiptCliente?.moedaId ? [receiptCliente.moedaId] : []), "EUR"])] : [];
   const receiptTarget = round6(Number(form.valorRecebido || 0));
   const allocatedLines = receiptPendentes
     .map((pendente) => ({ pendente, amount: round6(Number(allocations[pendente.id] || 0)) }))
@@ -818,7 +821,7 @@ export default function PendentesView() {
   const difference = round6(receiptTarget - allocatedTotal);
   const availableSeries = series.filter((serie) => serie.tipoDocumentoId === form.tipoDocumentoId);
   const isRc = tipos.find((tipo) => tipo.id === form.tipoDocumentoId)?.codigoFiscal === "RC";
-  const canIssueReceipt = !loading && !receiptSubmitting && !validateReceipt(form, receiptPendentes, allocations, isRc);
+  const canIssueReceipt = !loading && !receiptSubmitting && !receiptPendentesLoading && !receiptPendentesError && !validateReceipt(form, receiptPendentes, allocations, isRc);
   const issueButtonLabel = receiptSubmitting ? "A emitir..." : "Emitir recebimento";
   const issuePdfButtonLabel = receiptSubmitting ? "A emitir..." : "Emitir e abrir PDF";
   const subtotalPendentes = summarizePendentes(listPendentes);
@@ -830,7 +833,7 @@ export default function PendentesView() {
   const selectedCliente = selectedFinanceiro ? clientes.find((cliente) => cliente.id === selectedFinanceiro.clienteId) ?? null : null;
   const selectedModo = selectedFinanceiro ? modos.find((modo) => modo.id === selectedFinanceiro.mPagamentoId) ?? null : null;
   const selectedAppliedTotal = selectedFinanceiro ? round6(sum((selectedFinanceiro.linhas ?? []).map((linha) => linha.valorALiquidar))) : 0;
-  const selectedReceiptDifference = selectedFinanceiro ? round6(Number(selectedFinanceiro.valorPagamentoLiquido || 0) - selectedAppliedTotal) : 0;
+  const selectedReceiptDifference = selectedFinanceiro ? round6(Number(selectedFinanceiro.valorPagamentoLiquido || 0) - sum((selectedFinanceiro.linhas ?? []).map(linha => linha.valorPagamentoLiquido))) : 0;
   const selectedReceiptStatus = selectedFinanceiro ? receiptStatusLabel(selectedFinanceiro) : "";
   const pendenteById = useMemo(() => new Map<number, { documentoComercialId: number }>([
     ...listPendentes.map((pendente) => [pendente.id, { documentoComercialId: pendente.documentoComercialId }] as const),
@@ -897,11 +900,12 @@ export default function PendentesView() {
         {!account && !accountError && <p role="status">A carregar conta do cliente...</p>}
         {account && <>
           {account.totais.map(total => <div key={total.moedaId}><p>Total em dívida: <strong>{formatMoney(total.valorPendente)} {total.moedaId}</strong></p><p>Crédito disponível: <strong>{formatMoney(total.creditoDisponivel)} {total.moedaId}</strong></p><p>Saldo líquido: <strong>{formatMoney(total.saldoLiquido)} {total.moedaId}</strong></p></div>)}
+          {canManageTreasury && <AplicarRecebimentoConta key={accountClientId} clienteId={accountClientId} documentos={account.documentos} onApplied={() => { void loadClientAccount(accountClientId); void loadContaCorrente(); }}/>}
           {account.alertas.map((alerta, index) => <p role="alert" key={index}>{alerta}</p>)}
           {account.documentos.map(documento => <div key={documento.pendenteId}>
             <h3>{documento.tipoDocumentoId} {documento.serie}/{documento.numeroDocumento} — {documento.estado}</h3>
             <p>Original: {formatMoney(documento.valorDocumento)} {documento.moedaId} · Pendente: {formatMoney(documento.valorPendente)} {documento.moedaId}</p>
-            {documento.movimentos.length === 0 ? <p>Sem recebimentos imputados.</p> : <ul>{documento.movimentos.map((movimento, index) => <li key={`${movimento.documentoFinanceiroId}-${index}`}><button className="fac-table-link" type="button" onClick={() => void openFinancialDetail({id: movimento.documentoFinanceiroId})}>{movimento.tipoDocumentoId} {movimento.serie}/{movimento.numeroDocumento}</button> — {datePt(movimento.dataEmissao)} — {movimento.anulado ? "Anulado" : "Activo"} — Imputado à dívida: {formatMoney(movimento.valorALiquidar)} {documento.moedaId} — Recebido: {formatMoney(movimento.valorLiquido)} {documento.moedaId} — Desconto: {formatMoney(movimento.descontoValor)} {documento.moedaId}</li>)}</ul>}
+            {documento.movimentos.length === 0 ? <p>Sem recebimentos imputados.</p> : <ul>{documento.movimentos.map((movimento, index) => <li key={`${movimento.documentoFinanceiroId}-${index}`}><button className="fac-table-link" type="button" onClick={() => void openFinancialDetail({id: movimento.documentoFinanceiroId})}>{movimento.tipoDocumentoId} {movimento.serie}/{movimento.numeroDocumento}</button> — {datePt(movimento.dataEmissao)} — {movimento.anulado ? "Anulado" : "Activo"} — Imputado à dívida: {formatMoney(movimento.valorALiquidar)} {documento.moedaId} — Recebido: {formatMoney(movimento.valorLiquido)} {documento.moedaId} — Desconto: {formatMoney(movimento.descontoValor)} {documento.moedaId}{movimento.dataAplicacao && <> — Aplicado em: {dateTimePt(movimento.dataAplicacao)}</>}</li>)}</ul>}
           </div>)}
         </>}
       </section>}
@@ -945,7 +949,7 @@ export default function PendentesView() {
           <div className="tuuli-receipt-financial-summary" aria-label="Resumo financeiro do recibo">
             <div><span>Valor recebido</span><strong>{formatMoney(selectedFinanceiro.valorPagamentoLiquido)} {selectedFinanceiro.moedaId}</strong></div>
             <div><span>Distribuído</span><strong>{formatMoney(selectedAppliedTotal)} {selectedFinanceiro.moedaId}</strong></div>
-            <div><span>Diferença</span><strong>{formatMoney(selectedReceiptDifference)} {selectedFinanceiro.moedaId}</strong></div>
+            <div><span>{selectedReceiptDifference > 0 ? "Recebido por conta" : "Diferença"}</span><strong>{formatMoney(selectedReceiptDifference)} {selectedFinanceiro.moedaId}</strong></div>
             <div><span>Estado</span><strong className={selectedFinanceiro.anulado ? "tuuli-status-anulado" : "tuuli-status-ativo"}>{selectedReceiptStatus}</strong></div>
           </div>
         </section>
@@ -966,7 +970,7 @@ export default function PendentesView() {
           autoFocusRequest={clientFocusRequest}
           columns={CLIENT_LOOKUP_COLUMNS}
           dataKey="id"
-          emptyMessage={clientLookupTotal === 0 ? "Sem clientes com documentos pendentes para selecionar." : "Sem clientes correspondentes nesta página."}
+          emptyMessage={clientLookupTotal === 0 ? "Sem clientes activos para seleccionar." : "Sem clientes correspondentes nesta página."}
           label="Cliente"
           loading={clientLookupLoading}
           onClear={() => selectClient("")}
@@ -974,7 +978,7 @@ export default function PendentesView() {
           onSelect={(cliente) => selectClient(String(cliente.id))}
           openDialogOnF2
           optionLabel={(cliente) => `${cliente.id} · ${cliente.nome}`}
-          optionMeta={(cliente) => [cliente.nif && `NIF ${cliente.nif}`, `${cliente.quantidadePendentes} ${cliente.quantidadePendentes === 1 ? "pendente" : "pendentes"}`].filter(Boolean).join(" · ")}
+          optionMeta={(cliente) => cliente.nif ? `NIF ${cliente.nif}` : ""}
           placeholder="Pesquisar cliente"
           preferenceKey="fac.lookup.recebimentos.clientes"
           remoteSearch
@@ -998,7 +1002,7 @@ export default function PendentesView() {
         <Field label="Emissor"><input disabled value={getAuthSession()?.nome ?? "Utilizador autenticado"}/></Field>
       </div>
 
-      <div className="tuuli-receipt-workspace-summary"><div><span>Total pendente do cliente</span><strong>{formatMoney(totalPendenteCliente)} {form.moedaId || "EUR"}</strong></div><div><span>Valor recebido</span><strong>{formatMoney(receiptTarget)} {form.moedaId}</strong></div><div><span>Distribuído</span><strong>{formatMoney(allocatedTotal)} {form.moedaId}</strong></div><div className={difference === 0 ? "balanced" : "unbalanced"}><span>Diferença</span><strong>{formatMoney(difference)} {form.moedaId}</strong></div></div>
+      <div className="tuuli-receipt-workspace-summary"><div><span>Total pendente do cliente</span><strong>{formatMoney(totalPendenteCliente)} {form.moedaId || "EUR"}</strong></div><div><span>Valor recebido</span><strong>{formatMoney(receiptTarget)} {form.moedaId}</strong></div><div><span>Distribuído</span><strong>{formatMoney(allocatedTotal)} {form.moedaId}</strong></div><div className={difference === 0 ? "balanced" : "unbalanced"}><span>{difference > 0 ? "Por conta" : "Diferença"}</span><strong>{formatMoney(difference)} {form.moedaId}</strong></div></div>
       <div className="tuuli-receipt-distribution-heading"><div><p>Documentos pendentes</p><h3>Distribuição do recebimento</h3></div><div className="tuuli-receipt-distribution-tools"><button className="fac-ghost-button tuuli-tool-action" disabled={!form.valorRecebido || !form.moedaId} onClick={distributeReceipt} type="button">Distribuir por antiguidade</button><button className="fac-ghost-button tuuli-tool-action" disabled={allocatedTotal === 0} onClick={clearAllocations} type="button">Limpar distribuição</button></div></div>
 
       {!form.clienteId && <p className="fac-muted">Seleciona um cliente para carregar os documentos pendentes.</p>}
@@ -1030,7 +1034,50 @@ function receiptValueDateError(form: ReceiptForm, pendentes: Pendente[], allocat
   if (pendentes.some((p) => Number(allocations[p.id] || 0) > 0 && valueDate < p.dataDocumento)) return "Data Valor não pode ser anterior à emissão de qualquer documento liquidado.";
   return null;
 }
-function validateReceipt(form: ReceiptForm, pendentes: Pendente[], allocations: Allocations, isRc: boolean) { if (!form.clienteId) return "Seleciona o cliente."; if (!form.moedaId) return "Seleciona a moeda."; if (!form.tipoDocumentoId) return "Seleciona o tipo de documento financeiro."; if (!form.serie) return "Seleciona a série."; if (!form.dataEmissao) return "A data de emissão é obrigatória."; const dateError = receiptValueDateError(form, pendentes, allocations, isRc); if (dateError) return dateError; if (!form.mPagamentoId) return "Confirma o modo de pagamento."; const target = round6(Number(form.valorRecebido)); if (!Number.isFinite(target) || target <= 0) return "O valor recebido deve ser positivo."; const total = round6(sum(pendentes.map((item) => Number(allocations[item.id] || 0)))); if (total <= 0) return "Distribui o recebimento por pelo menos um pendente."; if (round6(target - total) !== 0) return "O valor recebido e a distribuição pelos pendentes não coincidem."; return null; }
+type CreditoConta = { reciboId: number; documento: string; moeda: string; disponivel: number };
+type PedidoConta = { id: string; reciboId: number; pendenteId: number; valor: number };
+function AplicarRecebimentoConta({clienteId, documentos, onApplied}: {clienteId:number; documentos:ClientAccount["documentos"]; onApplied:()=>void}) {
+  const key = `tuuli:aplicacao-conta:${getAuthSession()?.codigo ?? "sem-utilizador"}:${clienteId}`;
+  const [creditos, setCreditos] = useState<CreditoConta[]>([]);
+  const [recibo, setRecibo] = useState(""); const [pendente, setPendente] = useState(""); const [valor, setValor] = useState("");
+  const [pedido, setPedido] = useState<PedidoConta | null>(() => { try { return JSON.parse(localStorage.getItem(key) || "null") as PedidoConta | null; } catch { return null; } });
+  const [busy, setBusy] = useState(false); const [erro, setErro] = useState<string | null>(null);
+  async function carregar() { setCreditos(await fetchJson<CreditoConta[]>(`/api/recebimentos-por-conta/clientes/${clienteId}`)); }
+  useEffect(() => { void carregar().catch(() => setErro("Não foi possível consultar os recebimentos por conta.")); }, [clienteId]);
+  async function enviar() {
+    if (busy) return;
+    let tentativa=pedido;
+    if (!tentativa) {
+      const n=Number(valor.replace(",","."));
+      if (!recibo || !pendente || !Number.isFinite(n) || n<=0 || Math.abs(n*100-Math.round(n*100))>1e-8) { setErro("Selecciona o recibo, a factura e um valor em cêntimos."); return; }
+      if (!window.confirm(`Aplicar ${formatMoney(n)} EUR do recebimento por conta à factura seleccionada?`)) return;
+      tentativa={id:crypto.randomUUID(),reciboId:Number(recibo),pendenteId:Number(pendente),valor:n};
+      try { localStorage.setItem(key,JSON.stringify(tentativa)); } catch { setErro("Não foi possível guardar a referência da aplicação."); return; }
+      setPedido(tentativa);
+    }
+    setBusy(true);setErro(null);
+    try {
+      const res=await apiFetch("/api/recebimentos-por-conta/aplicacoes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(tentativa)});
+      if (!res.ok) {
+        const mensagem=await responseError(res);
+        if ([400,404,409,422].includes(res.status)) { localStorage.removeItem(key); setPedido(null); }
+        throw new Error(mensagem);
+      }
+      localStorage.removeItem(key);setPedido(null);setRecibo("");setPendente("");setValor("");
+      await carregar();onApplied();
+    } catch (e) { setErro(e instanceof Error ? e.message : "Não foi possível confirmar a aplicação."); }
+    finally { setBusy(false); }
+  }
+  if (!creditos.length && !pedido && !erro) return null;
+  return <section aria-label="Recebimentos por conta"><h3>Recebimentos por conta</h3>
+    {erro && <p role="alert">{erro}</p>}
+    {pedido && <p>Resultado por confirmar. Repita a confirmação para recuperar a mesma aplicação.</p>}
+    {!pedido && <><label>Recibo <select value={recibo} onChange={e=>setRecibo(e.target.value)}><option value="">Seleccionar recibo</option>{creditos.map(c=><option key={c.reciboId} value={c.reciboId}>{c.documento} — {formatMoney(c.disponivel)} {c.moeda}</option>)}</select></label>
+      <label>Factura <select value={pendente} onChange={e=>setPendente(e.target.value)}><option value="">Seleccionar factura</option>{documentos.filter(d=>d.valorPendente>0).map(d=><option key={d.pendenteId} value={d.pendenteId}>{d.tipoDocumentoId} {d.serie}/{d.numeroDocumento} — {formatMoney(d.valorPendente)} {d.moedaId}</option>)}</select></label>
+      <label>Valor a aplicar <input inputMode="decimal" value={valor} onChange={e=>setValor(e.target.value)}/></label></>}
+    <button type="button" disabled={busy} onClick={()=>void enviar()}>{pedido ? "Confirmar resultado" : "Aplicar recebimento"}</button></section>;
+}
+function validateReceipt(form: ReceiptForm, pendentes: Pendente[], allocations: Allocations, isRc: boolean) { if (!form.clienteId) return "Seleciona o cliente."; if (!form.moedaId) return "Seleciona a moeda."; if (!form.tipoDocumentoId) return "Seleciona o tipo de documento financeiro."; if (!form.serie) return "Seleciona a série."; if (!form.dataEmissao) return "A data de emissão é obrigatória."; const dateError = receiptValueDateError(form, pendentes, allocations, isRc); if (dateError) return dateError; if (!form.mPagamentoId) return "Confirma o modo de pagamento."; const target = round6(Number(form.valorRecebido)); if (!Number.isFinite(target) || target <= 0) return "O valor recebido deve ser positivo."; const total = round6(sum(pendentes.map((item) => Number(allocations[item.id] || 0)))); if (total > target) return "A distribuição não pode exceder o valor recebido."; if (target > total && (!isRc || form.moedaId !== "EUR")) return "O recebimento por conta está disponível apenas para recibos em euros."; if (target > total && (Math.abs(target * 100 - Math.round(target * 100)) > 1e-8 || Math.abs(total * 100 - Math.round(total * 100)) > 1e-8)) return "O recebimento por conta exige valores em cêntimos exactos."; return null; }
 function estado(item: Pendente) { if (Number(item.valorPendente) <= 0) return "LIQUIDADO"; if (item.dataVencimento < todayIso()) return "VENCIDO"; if (Number(item.valorPendente) < Number(item.valorDocumento)) return "PARCIAL"; return "ABERTO"; }
 function referencia(item: Pendente) { return `${item.tipoDocumentoId} ${item.serieDocumento}/${item.numeroDocumento}`; }
 function pendenteColumnValue(item: Pendente, key: string) { switch (key) { case "documento": return referencia(item); case "cliente": return item.clienteId; case "emissao": return datePt(item.dataDocumento); case "vencimento": return datePt(item.dataVencimento); case "moeda": return item.moedaId; case "original": return `${formatMoney(item.valorDocumento)} ${item.moedaId}`; case "pendente": return `${formatMoney(item.valorPendente)} ${item.moedaId}`; case "estado": return <span className={`fac-status tuuli-status-${estado(item).toLowerCase()}`}>{estado(item)}</span>; default: return "-"; } }

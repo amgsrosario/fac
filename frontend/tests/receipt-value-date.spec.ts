@@ -6,7 +6,7 @@ async function receipts(page: Page, value: string | null = '2026-01-10') {
     const path = new URL(route.request().url()).pathname.replace('/api/','');
     const send=(body:unknown)=>route.fulfill({contentType:'application/json',body:JSON.stringify(body)});
     if(path==='dashboard/comercial') return send({documentosVencidos:{quantidade:0,valor:0},vendas:0,recebimentos:0,valorEmAberto:0,moedaId:'EUR',evolucao:[],clientesComMaiorSaldo:[]});
-    if(path==='clientes/com-pendentes') return send({content:[{id:1,codigo:1,nome:'Cliente Valor',nif:'509000001',moedaId:'EUR',mPagamentoId:'TFB',quantidadePendentes:1}],totalElements:1,totalPages:1});
+    if(path==='clientes') return send({content:[{id:1,codigo:1,nome:'Cliente Valor',nif:'509000001',moedaId:'EUR',mPagamentoId:'TFB',quantidadePendentes:1}],totalElements:1,totalPages:1});
     if(path==='pendentes/clientes/1/abertos') return send([{id:7,documentoComercialId:70,clienteId:1,tipoDocumentoId:'FT',numeroDocumento:7,serieDocumento:'A',valorDocumento:100,valorPendente:100,dataDocumento:'2026-01-10',dataVencimento:'2026-03-01',moedaId:'EUR'}]);
     if(path.startsWith('documentos-financeiros/pedidos/') && path.endsWith('/consultar')) return send({estado:'NAO_REGISTADO',recibo:null});
     if(path==='documentos-financeiros' && route.request().method()==='POST') return send({...receipt,...route.request().postDataJSON()});
@@ -182,4 +182,40 @@ test('409 with an unverified owner keeps the request blocked',async({page})=>{
   page.on('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
   await expect(page.getByText(/Não foi possível verificar o recibo/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Corrigir pedido recusado'})).toHaveCount(0);
+});
+
+test('partial distribution requires confirmation of the excess on account',async({page})=>{
+  await preparedReceipt(page);
+  await page.getByLabel('Valor recebido',{exact:true}).fill('123');
+  await page.getByLabel(/Valor a liquidar de/).fill('100');
+  const dialogs:string[]=[];page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+  const posted=page.waitForRequest(req=>req.method()==='POST' && new URL(req.url()).pathname==='/api/documentos-financeiros');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  expect((await posted).postDataJSON()).toMatchObject({valorRecebido:123,confirmadoPorConta:true,linhas:[{pendenteId:7,valorALiquidar:100}]});
+  expect(dialogs.some(message=>message.includes('23,00'))).toBeTruthy();
+});
+
+test('receipt can be entirely on account with explicit confirmation',async({page})=>{
+  await preparedReceipt(page);
+  await page.getByLabel('Valor recebido',{exact:true}).fill('123');
+  await page.getByLabel(/Valor a liquidar de/).fill('0');
+  const dialogs:string[]=[];page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+  const posted=page.waitForRequest(req=>req.method()==='POST' && new URL(req.url()).pathname==='/api/documentos-financeiros');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  expect((await posted).postDataJSON()).toMatchObject({valorRecebido:123,confirmadoPorConta:true,linhas:[]});
+  expect(dialogs.some(message=>message.includes('123,00'))).toBeTruthy();
+});
+
+test('client without invoices can receive on account',async({page})=>{
+  await receipts(page);
+  await page.route('**/api/pendentes/clientes/1/abertos',route=>route.fulfill({contentType:'application/json',body:'[]'}));
+  await page.getByRole('button',{name:'Novo recebimento',exact:true}).click();
+  await page.getByPlaceholder('Pesquisar cliente').fill('Cliente');
+  await page.getByRole('option').filter({hasText:'Cliente Valor'}).click();
+  await page.getByLabel('Data de emissão',{exact:true}).fill('2026-02-01');
+  await page.getByLabel('Valor recebido',{exact:true}).fill('123');
+  page.on('dialog',dialog=>dialog.accept());
+  const posted=page.waitForRequest(req=>req.method()==='POST' && new URL(req.url()).pathname==='/api/documentos-financeiros');
+  await page.getByRole('button',{name:'Emitir recebimento',exact:true}).click();
+  expect((await posted).postDataJSON()).toMatchObject({moedaId:'EUR',valorRecebido:123,confirmadoPorConta:true,linhas:[]});
 });
