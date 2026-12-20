@@ -1015,7 +1015,7 @@ export default function PendentesView() {
       </tbody></table></div>
 
       <div className="tuuli-receipt-workspace-notes"><Field label="Observações"><textarea maxLength={250} onChange={(event) => setForm((current) => ({ ...current, observacoes: event.target.value }))} value={form.observacoes}/></Field></div>
-      <p className="tuuli-receipt-workspace-guidance">O recibo só pode ser emitido quando o valor recebido estiver totalmente distribuído pelos pendentes.</p>
+      <p className="tuuli-receipt-workspace-guidance">O valor não distribuído pode ser registado por conta mediante confirmação.</p>
     </section>}
 
   </>;
